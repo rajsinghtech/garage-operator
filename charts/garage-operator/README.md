@@ -1,31 +1,22 @@
 # Garage Operator Helm Chart
 
-A Kubernetes operator for managing [Garage](https://garagehq.deuxfleurs.fr/) - a distributed S3-compatible object storage system.
+This chart installs the operator for [Garage](https://garagehq.deuxfleurs.fr/), a self-hosted, distributed S3-compatible object store. The operator manages Garage clusters, buckets and keys as Kubernetes resources. Full documentation is at [rajsinghtech.github.io/garage-operator](https://rajsinghtech.github.io/garage-operator/).
 
 ## Prerequisites
 
-- Kubernetes 1.25+. The
-  [`spec.storage.nodeLocalPools`](../../docs/node-local-pools.md) feature
-  requires Kubernetes 1.27+ for Pod scheduling gates and fails closed on older
-  or incompatible servers; clusters that do not use it retain the 1.25 floor.
-- Helm 3.8+
-- Garage **v2.0.0 or newer** (the operator drives the `/v2` admin API exclusively; v2.6.0 is the tested default). See [Garage version compatibility](../../README.md#garage-version-compatibility).
-- cert-manager for admission and conversion webhook certificates, unless
-  `webhooks.enabled=false`. That disabled mode is limited to local development
-  or simple v1beta2-only installs; it is unsupported for `nodeLocalPools` and
-  removes the admission boundary for prepared storage deletion. It also
-  rejects controller-managed persistent claims. `EmptyDir` remains available;
-  explicit `existingClaim` volumes can be mounted, but PVC-backed rollout and
-  recovery remain fenced until admission is enabled.
-- (Optional) Prometheus Operator for ServiceMonitor, PodMonitor, and PrometheusRule resources
+- Kubernetes 1.25 or newer. [Node-local pools](../../docs/node-local-pools.md) (`spec.storage.nodeLocalPools`) need 1.27 or newer for Pod scheduling gates, and refuse to start on older or incompatible servers. Clusters that don't use them only need 1.25.
+- Helm 3.8 or newer.
+- Garage v2.0.0 or newer. The operator uses only the `/v2` admin API, and v2.6.0 is the tested default. See [Garage version compatibility](../../README.md#garage-version-compatibility).
+- cert-manager, which issues the certificates for the admission and conversion webhooks. You can skip it with `webhooks.enabled=false`, but only for local development or simple v1beta2 installs. Without webhooks, node-local pools don't work, prepared storage deletion loses its admission check, and the operator rejects managed persistent claims. `EmptyDir` still works, and you can mount an `existingClaim`, but PVC-backed rollouts and recovery stay blocked until admission is enabled.
+- Optionally, the Prometheus Operator, for the ServiceMonitor, PodMonitor and PrometheusRule resources.
 
-> `appVersion` tracks the **operator** version, not Garage. The Garage version
-> comes from `GarageCluster.spec.image` / `GarageNode.spec.image`, or the
+> The chart's `appVersion` is the operator's version, not Garage's. The Garage
+> version comes from `GarageCluster.spec.image`, `GarageNode.spec.image` or the
 > chart-wide `defaultGarageImage` value.
 
-## Installation
+## Install
 
-### From OCI Registry (GHCR)
+### From the OCI registry (GHCR)
 
 ```bash
 # Install the latest version
@@ -40,7 +31,7 @@ helm install garage-operator oci://ghcr.io/rajsinghtech/charts/garage-operator \
   --create-namespace
 ```
 
-### From Local Chart
+### From a local checkout
 
 ```bash
 # Clone the repository
@@ -57,7 +48,7 @@ helm install garage-operator charts/garage-operator \
 
 See [values.yaml](values.yaml) for the full list of configurable parameters.
 
-### Common Configuration
+### Common settings
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
@@ -83,7 +74,7 @@ See [values.yaml](values.yaml) for the full list of configurable parameters.
 | `crds.install` | Install CRDs with Helm | `true` |
 | `crds.keep` | Keep CRDs on chart uninstall | `true` |
 
-### Metrics & Monitoring
+### Metrics and monitoring
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
@@ -131,7 +122,16 @@ Secret holding a token for an account bound to the same ClusterRole.
 | `webhooks.failurePolicy` | Ordinary webhook failure policy; managed-PVC identity protection always uses `Fail` | `Fail` |
 | `webhooks.certManager.enabled` | Use cert-manager for certificates | `true` |
 
-### Namespace Scoping & COSI
+### Bucket website exposure and replication
+
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `ingress.enabled` | Let the operator create Ingresses for bucket websites and the web admin UI. Adds the `--enable-ingress` flag and the Ingress RBAC rules | `false` |
+| `gatewayAPI.enabled` | Let the operator create HTTPRoutes for the same purpose. Adds `--enable-gateway-api` and the HTTPRoute RBAC rules. The Gateway API CRDs must already be installed | `false` |
+| `replication.enabled` | Run the `GarageReplication` controller. Adds `--enable-replication` and RBAC on `batch/jobs` | `false` |
+| `replication.image` | rclone image for replication Jobs; empty uses the built-in digest-pinned image | `""` |
+
+### Namespace scoping and COSI
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
@@ -144,9 +144,14 @@ Secret holding a token for an account bound to the same ClusterRole.
 
 ## Usage
 
-After installation, create Garage resources:
+Once the operator is running, create a Garage cluster, a bucket and a key. The operator calls Garage's admin API with a token that you provide, so create that Secret first (in the namespace where you'll create the cluster):
 
-### Create a Garage Cluster
+```bash
+kubectl create secret generic garage-admin-token \
+  --from-literal=admin-token="$(openssl rand -hex 32)"
+```
+
+### Create a Garage cluster
 
 ```yaml
 apiVersion: garage.rajsingh.info/v1beta2
@@ -165,9 +170,13 @@ spec:
       size: 100Gi
   gateway:
     replicas: 2
+  admin:
+    adminTokenSecretRef:
+      name: garage-admin-token
+      key: admin-token
 ```
 
-### Create a Bucket
+### Create a bucket
 
 ```yaml
 apiVersion: garage.rajsingh.info/v1beta1
@@ -179,7 +188,7 @@ spec:
     name: my-garage
 ```
 
-### Create an Access Key
+### Create an access key
 
 ```yaml
 apiVersion: garage.rajsingh.info/v1beta1
@@ -209,7 +218,7 @@ helm upgrade garage-operator oci://ghcr.io/rajsinghtech/charts/garage-operator \
 helm uninstall garage-operator --namespace garage-operator-system
 ```
 
-**Note:** By default, CRDs are kept after uninstall. To remove CRDs:
+The chart keeps the CRDs when you uninstall. To remove them:
 
 ```bash
 kubectl delete crds garageclusters.garage.rajsingh.info \
@@ -217,8 +226,11 @@ kubectl delete crds garageclusters.garage.rajsingh.info \
   garagekeys.garage.rajsingh.info \
   garagenodes.garage.rajsingh.info \
   garageadmintokens.garage.rajsingh.info \
-  garagereferencegrants.garage.rajsingh.info
+  garagereferencegrants.garage.rajsingh.info \
+  garagereplications.garage.rajsingh.info
 ```
+
+Deleting a CRD deletes every resource of that kind, so back them up first.
 
 ## License
 

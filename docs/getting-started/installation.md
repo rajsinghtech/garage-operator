@@ -189,7 +189,7 @@ helm uninstall garage-operator --namespace garage-operator-system
 The CRDs and your resources stay in the cluster. Deleting a CRD deletes every resource of that kind, so back them up first:
 
 ```bash
-kubectl get garageclusters,garagenodes,garagebuckets,garagekeys,garageadmintokens,garagereferencegrants -A -o yaml > garage-operator-resources.yaml
+kubectl get garageclusters,garagenodes,garagebuckets,garagekeys,garageadmintokens,garagereferencegrants,garagereplications -A -o yaml > garage-operator-resources.yaml
 ```
 
 Removing the Helm release doesn't delete Garage data. Before you remove storage, follow the [deletion and drain procedure](../operations/maintenance-and-recovery.md).

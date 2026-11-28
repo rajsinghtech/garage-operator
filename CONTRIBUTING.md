@@ -1,9 +1,9 @@
 # Contributing to Garage Operator
 
-Thank you for helping improve Garage Operator. Changes here can affect
-stateful workloads, persistent volumes, cluster layout, and distributed data,
-so the project values reproducible evidence, explicit safety decisions, and
-tests that exercise the real deployment path.
+Thanks for helping with Garage Operator. A change here can affect stateful
+workloads, persistent volumes, the cluster layout and users' data. So we ask
+for reproducible evidence, explicit safety decisions, and tests that run
+against a real deployment.
 
 ## Choose the workflow before writing code
 
@@ -34,9 +34,6 @@ Place project design records in:
 ```text
 docs/design/YYYY-MM-DD-<short-topic>-design.md
 ```
-
-This is a tool-neutral project directory. It is available to every contributor
-and is not reserved for maintainers or for any particular coding assistant.
 
 A useful design record covers:
 
@@ -125,7 +122,7 @@ Use the checks that match the affected surface:
 | Helm templates or chart behavior | `make helm-lint` and `make helm-template` |
 | CR samples or schemas | `make validate-manifests` |
 | Reconciliation or user-visible cluster behavior | The most focused applicable end-to-end target |
-| Documentation only | Render the Markdown and verify every changed link and command |
+| Documentation only | `pip install -r docs/requirements.txt && mkdocs build --strict`, then check the commands you changed |
 
 `make test` runs generation, formatting, vetting, envtest-backed tests, and the
 non-e2e Go test suite. Inspect `git diff` afterward so formatting or generation
@@ -194,16 +191,18 @@ maintainer explicitly asks for a release change:
 - `charts/garage-operator/values.yaml` `image.tag`.
 
 Functional changes elsewhere in the chart are normal pull request content.
-After a change is merged and the `main` workflows pass, a maintainer cuts a
-release from a clean `main` checkout with:
+A maintainer cuts a release once the `main` workflows pass:
 
-```bash
-make release VERSION=vX.Y.Z
-```
+1. Run `make chart-bump VERSION=vX.Y.Z` on a branch. It updates the three
+   version fields together, and bumps the version pins in the docs without
+   rewriting older release notes.
+2. Open a pull request for the bump and merge it when checks pass.
+3. Tag the merge commit (`git tag -a vX.Y.Z -m vX.Y.Z`) and push the tag.
 
-That target updates the three version fields together, creates the release
-commit and tag, and pushes them. Tag workflows verify the versions and publish
-the image, Helm chart, install manifest, and GitHub release.
+The tag workflows verify the versions and publish the image, the Helm chart,
+the install manifest and the GitHub release. `make release VERSION=vX.Y.Z`
+does the bump, commit, tag and push in one step, but it pushes straight to
+`main`, so it only works where branch protection allows that.
 
 ## AI-assisted contributions
 
