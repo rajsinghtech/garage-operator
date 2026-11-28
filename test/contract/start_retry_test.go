@@ -63,7 +63,7 @@ func TestShouldRetryNodeStart(t *testing.T) {
 
 func TestRetryNodeStartSucceedsAfterCollisions(t *testing.T) {
 	var tries int
-	err := retryNodeStart(5, func() (bool, error) {
+	err := retryNodeStart(startNodeAttempts, func() (bool, error) {
 		tries++
 		if tries < 3 {
 			return true, errors.New("address already in use")
@@ -81,7 +81,7 @@ func TestRetryNodeStartSucceedsAfterCollisions(t *testing.T) {
 func TestRetryNodeStartStopsOnFatalError(t *testing.T) {
 	var tries int
 	want := errors.New("bad config")
-	err := retryNodeStart(5, func() (bool, error) {
+	err := retryNodeStart(startNodeAttempts, func() (bool, error) {
 		tries++
 		return false, want
 	})
