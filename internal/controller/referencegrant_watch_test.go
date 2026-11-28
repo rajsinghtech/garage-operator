@@ -7,9 +7,18 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	garagev1beta1 "github.com/rajsinghtech/garage-operator/api/v1beta1"
 )
+
+func namesOf(reqs []reconcile.Request) []string {
+	out := make([]string, 0, len(reqs))
+	for _, r := range reqs {
+		out = append(out, r.Namespace+"/"+r.Name)
+	}
+	return out
+}
 
 func requestNames(reqs []string) string {
 	sort.Strings(reqs)
@@ -58,17 +67,11 @@ func TestGrantRelatedKeysAndBuckets(t *testing.T) {
 	}
 	c := b.Build()
 
-	var got []string
-	for _, r := range grantRelatedKeys(t.Context(), c, grant) {
-		got = append(got, r.Namespace+"/"+r.Name)
-	}
+	got := namesOf(grantRelatedKeys(t.Context(), c, grant))
 	if want := "app/uses-bucket,app/uses-cluster,storage/in-grant-ns,"; requestNames(got) != want {
 		t.Fatalf("keys=%s, want %s", requestNames(got), want)
 	}
-	got = nil
-	for _, r := range grantRelatedBuckets(t.Context(), c, grant) {
-		got = append(got, r.Namespace+"/"+r.Name)
-	}
+	got = namesOf(grantRelatedBuckets(t.Context(), c, grant))
 	if want := "app/b-cluster,app/b-keyref,storage/b-in-ns,"; requestNames(got) != want {
 		t.Fatalf("buckets=%s, want %s", requestNames(got), want)
 	}
