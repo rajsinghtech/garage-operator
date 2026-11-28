@@ -16,8 +16,32 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Path filter
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run-heavy: ${{ steps.filter.outputs.run_heavy }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Detect docs-only change
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: hack/docs-only.sh
+
+      - name: Test the docs-only predicate
+        run: hack/docs-only_test.sh
+
   test:
     name: Unit Test Suite
+    needs: [changes]
+    if: needs.changes.outputs.run-heavy == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -48,6 +72,8 @@ jobs:
 
   race:
     name: Race Tests
+    needs: [changes]
+    if: needs.changes.outputs.run-heavy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -71,6 +97,8 @@ jobs:
   # through all three. This job regenerates from source and fails on any diff.
   verify-generated:
     name: Verify Generated Files
+    needs: [changes]
+    if: needs.changes.outputs.run-heavy == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -120,11 +148,19 @@ jobs:
   required-tests:
     name: Unit Tests
     runs-on: ubuntu-latest
-    needs: [test, race, verify-generated]
+    needs: [changes, test, race, verify-generated]
     if: always()
     steps:
       - name: Require unit, race, generated-artifact, schema, and chart checks
         run: |
+          if [ '${{ needs.changes.result }}' != 'success' ]; then
+            echo "::error::Path filter did not succeed (${{ needs.changes.result }})"
+            exit 1
+          fi
+          if [ '${{ needs.changes.outputs.run-heavy }}' != 'true' ]; then
+            echo "Docs-only change; heavy Test and Race jobs were skipped."
+            exit 0
+          fi
           for result in \
             '${{ needs.test.result }}' \
             '${{ needs.race.result }}' \

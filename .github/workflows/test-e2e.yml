@@ -94,6 +94,8 @@ jobs:
   # shard, and only Ordered "drain-setup" prerequisites may run in two.
   e2e-shard-coverage:
     name: E2E Shard Coverage
+    needs: [plan]
+    if: needs.plan.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -524,13 +526,13 @@ jobs:
             echo "::error::E2E Plan did not succeed (${{ needs.plan.result }})"
             exit 1
           fi
-          if [ '${{ needs.e2e-shard-coverage.result }}' != 'success' ]; then
-            echo "::error::E2E Shard Coverage did not succeed (${{ needs.e2e-shard-coverage.result }})"
-            exit 1
-          fi
           if [ '${{ needs.plan.outputs.e2e }}' != 'true' ]; then
             echo "All E2E jobs skipped (docs-only PR)."
             exit 0
+          fi
+          if [ '${{ needs.e2e-shard-coverage.result }}' != 'success' ]; then
+            echo "::error::E2E Shard Coverage did not succeed (${{ needs.e2e-shard-coverage.result }})"
+            exit 1
           fi
           check_job() {
             local name="$1" enabled="$2" res="$3"

@@ -153,7 +153,7 @@ part of the supported test suite.
 
 Run every relevant check you reasonably can before opening the pull request.
 In the pull request, list the exact commands run and call out anything not run,
-with the reason. All required GitHub Actions checks must pass before merge.
+with the reason. All required GitHub Actions checks must pass before merge. Pull requests that only change documentation (`docs/`, `*.md`, `mkdocs.yml`, `LICENSE`, and issue templates) skip the Test, Race, Garage Contract, and E2E suites; the required check names still report success.
 
 ## Commits and pull requests
 

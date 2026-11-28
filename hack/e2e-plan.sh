@@ -18,8 +18,8 @@ set -euo pipefail
 SHARDS_FILE="${SHARDS_FILE:-.github/e2e-shards.json}"
 FULL_LABEL="run-full-e2e"
 
-# Every changed path must match this for a PR to skip E2E entirely.
-DOCS_ONLY_RE='^(docs/|.*\.md$|mkdocs\.yml$|LICENSE$|\.github/ISSUE_TEMPLATE/)'
+# shellcheck source=hack/docs-only.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/docs-only.sh"
 
 # Any non-test path matching this forces the drain shards on a PR: controllers
 # and Garage admin client behind drain/retirement/node lifecycle, the shared E2E
@@ -69,7 +69,7 @@ if [ "${EVENT_NAME}" = "pull_request" ]; then
         reason="PR labelled ${FULL_LABEL}"
     elif [ "$file_count" -ge 3000 ]; then
         reason="PR changes >= 3000 files"
-    elif [ "$file_count" -gt 0 ] && ! grep -qvE "$DOCS_ONLY_RE" <<<"$files"; then
+    elif docs_only_file_list "$files"; then
         e2e=false
         full=false
         arm64=false
