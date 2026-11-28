@@ -276,7 +276,10 @@ asymmetric disks.
 For a live identity, volume source, selector, storage class, access mode, mount
 path, and single-versus-multi-path topology are immutable safety boundaries.
 The operator supports in-place size growth and `volumeAttributesClassName`
-changes on the same volume. To change the
+changes on the same volume. If the API server refuses a size increase, usually
+because the StorageClass has `allowVolumeExpansion` unset, the `GarageNode`
+reports `PVCExpansionFailed` and the cluster reports `StoragePVCExpansionReady=False`.
+Both are informational and don't block anything else. To change the
 topology or claim source:
 
 1. scale the affected Auto group or edge gateway to zero without changing the
@@ -293,6 +296,26 @@ change. For a pre-provisioned claim on a manual node, use
 snapshot populator on cluster create, set `dataSourceRef` on the volume role
 (`storage.metadata`, `storage.data`, `storage.data.paths[].volume`, or
 `gateway.metadata`; see [GitOps volume restore](../operations/maintenance-and-recovery.md#gitops-volume-restore-auto-group)).
+
+## Metadata database engine
+
+`spec.database.engine` picks the engine Garage uses for its metadata database: `lmdb` (the default), `sqlite` or `fjall`. `lmdbMapSize` and `fjallBlockCacheSize` tune the engine. `fjall` needs Garage v2.1.0 or newer; see the [compatibility matrix](../reference/compatibility.md#garage-version-specific-fields).
+
+```yaml
+spec:
+  database:
+    engine: lmdb
+    lmdbMapSize: 1Ti
+```
+
+You can't change the engine after the cluster is created without converting the data. Garage keeps a separate metadata file for each engine (`db.lmdb`, `db.sqlite`, `db.fjall`). If you just switch, it opens an empty database and you lose the metadata. The webhook rejects the edit until you convert every node's metadata database offline with `garage convert-db`, and then set the annotation to the new engine's name:
+
+```bash
+kubectl annotate garagecluster garage -n storage \
+  garage.rajsingh.info/database-engine-converted=fjall
+```
+
+Apply the engine change while that annotation is set, and make sure the conversion is finished before the Pods restart. Remove the annotation afterward.
 
 ## Images and Pod templates
 
