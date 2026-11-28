@@ -26,6 +26,16 @@ DOC_FILES = (
 FIRST_RELEASE = re.compile(r"(first release `)v?[0-9]+\.[0-9]+\.[0-9]+(`)")
 FIRST_RELEASE_PLACEHOLDER = "\x00FIRST_RELEASE_{}\x00"
 
+# Sentences that describe what an earlier release did ("Operators up to v0.9.3
+# do not export ...") are history, not install pins. They must keep naming the
+# release they were written about, so they are shielded from the pin rewrite.
+HISTORICAL = re.compile(
+    r"(?i)\b(?:up to|through|before|prior to|until|earlier than|older than)"
+    r"(?:\s+and\s+including)?\s+`?v?{version}`?(?![0-9.]*[0-9])"
+)
+HISTORICAL_SUFFIX = re.compile(r"(?i)`?v?{version}`?(?![0-9.]*[0-9])\s+(?:and|or)\s+(?:earlier|older|below)\b")
+HISTORICAL_PLACEHOLDER = "\x00HISTORICAL_{}\x00"
+
 
 def release_line(tag: str) -> tuple[str, str]:
     major, minor = tag.lstrip("v").split(".")[:2]
@@ -50,14 +60,28 @@ def rewrite(text: str, old_tag: str, new_tag: str) -> str:
         return FIRST_RELEASE_PLACEHOLDER.format(len(kept) - 1)
 
     text = FIRST_RELEASE.sub(shield, text)
-    # Replace longer v-prefixed forms first so v0.7.7 does not become vv0.7.8.
-    text = text.replace(old_v, new_v).replace(old_plain, new_plain)
+
+    historical: list[str] = []
+
+    def shield_historical(match: re.Match) -> str:
+        historical.append(match.group(0))
+        return HISTORICAL_PLACEHOLDER.format(len(historical) - 1)
+
+    version = re.escape(old_plain)
+    for pattern in (HISTORICAL, HISTORICAL_SUFFIX):
+        text = re.compile(pattern.pattern.replace("{version}", version), pattern.flags).sub(shield_historical, text)
+    # Match whole versions only: 0.9.3 must not rewrite the start of 0.9.30.
+    # The v-prefixed form is replaced first so v0.7.7 does not become vv0.7.8.
+    for old, new in ((old_v, new_v), (old_plain, new_plain)):
+        text = re.sub(rf"(?<![0-9.]){re.escape(old)}(?![0-9]|\.[0-9])", new, text)
     if new_line:
         old_major, old_minor = release_line(old_tag)
         new_major, new_minor = release_line(new_tag)
         text = text.replace(f"v{old_major}.{old_minor}.x", f"v{new_major}.{new_minor}.x")
     for i, token in enumerate(kept):
         text = text.replace(FIRST_RELEASE_PLACEHOLDER.format(i), token)
+    for i, token in enumerate(historical):
+        text = text.replace(HISTORICAL_PLACEHOLDER.format(i), token)
     return text
 
 
