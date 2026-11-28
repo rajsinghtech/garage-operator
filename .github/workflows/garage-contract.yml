@@ -31,8 +31,29 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Path filter
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run-heavy: ${{ steps.filter.outputs.run_heavy }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Detect docs-only change
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: hack/docs-only.sh
+
   contract:
     name: Garage Contract (${{ matrix.garage }})
+    needs: [changes]
+    if: needs.changes.outputs.run-heavy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     continue-on-error: ${{ matrix.garage == 'main-v2' }}
@@ -90,3 +111,24 @@ jobs:
           # Fail rather than skip when the container runtime is missing.
           REPLICATION_CONTRACT_REQUIRED: "true"
         run: make test-contract
+
+  # Same check names as the matrix job so required checks
+  # (Garage Contract v2.0.0 and v2.4.1) still report success on docs-only PRs.
+  contract-skip:
+    name: Garage Contract (${{ matrix.garage }})
+    needs: [changes]
+    if: always() && needs.changes.outputs.run-heavy != 'true'
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.garage == 'main-v2' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        garage: [v2.0.0, v2.4.1, v2.6.0, main-v2]
+    steps:
+      - name: Skip or fail with the required check name
+        run: |
+          if [ '${{ needs.changes.result }}' != 'success' ]; then
+            echo "::error::Path filter did not succeed (${{ needs.changes.result }})"
+            exit 1
+          fi
+          echo "Docs-only change; skipping Garage Contract (${{ matrix.garage }})."
