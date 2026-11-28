@@ -54,6 +54,35 @@ instead. Read-only mounts of operator volumes are a possible future opt-in.
 
 For a federated layout, each site must advertise individually routable RPC addresses. A shared load balancer may route to the wrong identity and pass the TCP check while failing Garage's node-ID handshake. Use per-node endpoints, `{ordinal}` templates, or per-node LoadBalancer services.
 
+## Failure domains (`zoneFrom`) {#failure-domains-zonefrom}
+
+`spec.zone` puts the whole cluster in one Garage zone. That leaves `replication.zoneRedundancyMode` with nothing to do: Garage computes `Maximum` as the smaller of the number of distinct zones and the replication factor, so a one-zone cluster has an effective redundancy of 1.
+
+`spec.zoneFrom` takes each storage node's zone from a label on the Kubernetes Node its Pod runs on. One cluster can then spread copies across racks, power circuits or single machines without becoming a federation.
+
+```yaml
+spec:
+  zone: site-a                      # fallback, still required
+  zoneFrom:
+    nodeLabel: topology.kubernetes.io/zone
+  replication:
+    factor: 3
+    zoneRedundancyMode: Maximum     # three copies in three zones
+  storage:
+    replicas: 6
+```
+
+Use `kubernetes.io/hostname` for one zone per machine, or your own label such as `example.com/rack` for racks.
+
+The zone is only known once the Pod is scheduled, so the operator re-reads it on every reconcile and reports it as `status.zone` on each `GarageNode` (the `ZONE` column in `kubectl get garagenodes`). Until then, and whenever the Node doesn't carry the label, it uses `spec.zone`. Once a node has reported a zone, a short gap while its Pod is being replaced keeps that last zone, so a normal rollout doesn't flip the layout to the fallback and back. If the operator can't read the Kubernetes Node at all, the resource reports `Failed`. It doesn't quietly fall back to `spec.zone`.
+
+If a Pod moves to a Node in another zone, the layout follows, and Garage keeps the resulting data movement small. Pods tied to a machine by their PVC don't move.
+
+- `zoneFrom` applies to generated default-group `GarageNode`s and to `nodeLocalPools`, even when `storage.layoutPolicy: Manual` turns off only the default group. For user-owned Manual `GarageNode`s, set `zoneFrom` on each one.
+- It never applies to gateway nodes. Garage counts gateway zones toward the `Maximum` target but can only meet it with storage nodes, so a gateway in its own zone can make every layout apply fail.
+- `zoneRedundancyMode: AtLeast(n)` needs the label to resolve to at least *n* distinct values across scheduled storage Pods. Otherwise Garage rejects the layout apply. The webhook warns about this.
+- It needs the cluster-scoped install (the default). A namespace-scoped install can't read Nodes, so affected clusters and nodes report `Failed`.
+
 ## Layout application
 
 `layoutManagement.autoApply: true` lets the operator apply staged layout changes after its health and safety gates. With the default `false`, pending layout changes remain visible in status for an administrator to review and apply with an appropriate Garage workflow. `force-layout-apply` is a narrow initial bootstrap override; it does not approve arbitrary staged changes, gateway tombstones, or unsafe drains.

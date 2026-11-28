@@ -265,6 +265,8 @@ spec:
           readOnly: true
 ```
 
+Each storage replica is its own single-replica StatefulSet, so its claims are named `data-<index>-<cluster>-storage-<ordinal>-0` (for example `data-0-garage-storage-0-0`). Each path's Garage `capacity` comes from `volume.size`, then `path.capacity`, then `spec.storage.data.size`.
+
 Garage uses each writable path's `capacity` as a striping weight; the
 filesystem remains the actual limit. A read-only path is a migration aid and
 does not require capacity. Auto mode projects the same path layout onto every

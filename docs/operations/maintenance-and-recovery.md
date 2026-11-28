@@ -375,6 +375,10 @@ spec:
       whenScaled: Retain
 ```
 
+Gateway metadata has its own `spec.gateway.pvcRetentionPolicy`. A unified (Auto) gateway member owns a single-replica StatefulSet and defaults to `Retain`/`Retain`. An edge gateway keeps its cluster-level StatefulSet default of `Delete`/`Delete`. An explicit gateway policy applies to both shapes and never changes storage claims. Conversion maps a v1beta1 edge gateway's `spec.storage.pvcRetentionPolicy` onto this field. Choose `Delete` only if you accept that the gateway gets a new Garage identity the next time it starts, because the `node_key` is gone.
+
+In Auto mode, storage and gateway changes wait until every earlier layout version has left `Draining`. Scale-up and new gateways are admitted one `GarageNode` at a time, and scale-down drains one member at a time. While this is going on, `StorageTopologyReady=False` has the reason `AddingMembers`, `DrainingMember` or `WaitingForLayoutSync`, and the cluster is not `Ready`. `StorageScaleDownBlocked=True` is only for a scale-down that would drop below `replication.factor`.
+
 Only delete retained claims after the corresponding Garage role has been retired and you have confirmed the data is no longer required. A retained metadata claim can be part of a later exact handoff; deleting it destroys that recovery option.
 
 ## Cluster deletion
