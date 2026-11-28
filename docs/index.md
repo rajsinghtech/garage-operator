@@ -61,7 +61,7 @@ Admission webhooks reject unsafe edits. Status conditions and Prometheus metrics
 
 ## Support boundary
 
-The current release line is `v0.9.x`. The operator needs Garage `v2.0.0` or newer, because it uses Garage's `/v2` admin API. When you don't set an image, you get the digest-pinned Garage `v2.6.0` that CI tests. Check the [compatibility matrix](reference/compatibility.md) before choosing a different one.
+The current release line is `v0.9.x`. The operator needs Garage `v2.0.0` or newer, because it uses Garage's `/v2` Admin API. When you don't set an image, you get the digest-pinned Garage `v2.6.0` that CI tests. Check the [compatibility matrix](reference/compatibility.md) before choosing a different one.
 
 Kubernetes `1.25` or newer works for ordinary clusters. Node-local pools need `1.27` or newer, a cluster-scoped operator install, admission and conversion webhooks, leader election, and a workload namespace that allows the HostPath volumes they use.
 

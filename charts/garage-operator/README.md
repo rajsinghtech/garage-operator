@@ -6,7 +6,7 @@ This chart installs the operator for [Garage](https://garagehq.deuxfleurs.fr/), 
 
 - Kubernetes 1.25 or newer. [Node-local pools](../../docs/node-local-pools.md) (`spec.storage.nodeLocalPools`) need 1.27 or newer for Pod scheduling gates, and refuse to start on older or incompatible servers. Clusters that don't use them only need 1.25.
 - Helm 3.8 or newer.
-- Garage v2.0.0 or newer. The operator uses only the `/v2` admin API, and v2.6.0 is the tested default. See [Garage version compatibility](../../README.md#garage-version-compatibility).
+- Garage v2.0.0 or newer. The operator uses only the `/v2` Admin API, and v2.6.0 is the tested default. See [Garage version compatibility](../../README.md#garage-version-compatibility).
 - cert-manager, which issues the certificates for the admission and conversion webhooks. You can skip it with `webhooks.enabled=false`, but only for local development or simple v1beta2 installs. Without webhooks, node-local pools don't work, prepared storage deletion loses its admission check, and the operator rejects managed persistent claims. `EmptyDir` still works, and you can mount an `existingClaim`, but PVC-backed rollouts and recovery stay blocked until admission is enabled.
 - Optionally, the Prometheus Operator, for the ServiceMonitor, PodMonitor and PrometheusRule resources.
 
@@ -144,7 +144,7 @@ Secret holding a token for an account bound to the same ClusterRole.
 
 ## Usage
 
-Once the operator is running, create a Garage cluster, a bucket and a key. The operator calls Garage's admin API with a token that you provide, so create that Secret first (in the namespace where you'll create the cluster):
+Once the operator is running, create a Garage cluster, a bucket and a key. The operator calls Garage's Admin API with a token that you provide, so create that Secret first (in the namespace where you'll create the cluster):
 
 ```bash
 kubectl create secret generic garage-admin-token \

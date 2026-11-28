@@ -12,7 +12,7 @@ Notes for moving between operator releases and API versions. For the upgrade pro
 | Have v1beta1 `GarageCluster` manifests | [TL;DR for existing v1beta1 users](#tldr-for-existing-v1beta1-users) |
 | Are on `v1alpha1` resources from before v0.5 | [v1alpha1 → v1beta1](#v1alpha1--v1beta1) |
 
-## GarageBucket `v1alpha1` Deprecation (Stops Being Served in v0.10.0)
+## GarageBucket `v1alpha1` deprecation (stops being served in v0.10.0)
 
 `GarageBucket` `garage.rajsingh.info/v1alpha1` is deprecated and emits an API
 deprecation warning on requests. It remains `served: true` for backwards
@@ -46,7 +46,7 @@ v1beta1/v1beta2 clusters that do not declare node-local pools require no API mig
 Existing Manual SMB, Ceph, PVC, and external GarageNodes remain valid and can
 coexist with pools in the same physical-site GarageCluster.
 
-Pools need Garage v2.0.0 or newer, like the rest of the operator, because the layout-history, repair-worker and block-error endpoints they use are all in admin API v2. The built-in default image (Garage v2.6.0) is the one CI tests. Pools also need a cluster-scoped operator install and the validating and conversion webhooks. The shipped webhook configurations use `failurePolicy: Fail`. Don't disable the webhooks: prepared storage deletion, the immutable identity and path rules, topology-only updates and the v1beta1 preservation payload all depend on admission.
+Pools need Garage v2.0.0 or newer, like the rest of the operator, because the layout-history, repair-worker and block-error endpoints they use are all in Admin API v2. The built-in default image (Garage v2.6.0) is the one CI tests. Pools also need a cluster-scoped operator install and the validating and conversion webhooks. The shipped webhook configurations use `failurePolicy: Fail`. Don't disable the webhooks: prepared storage deletion, the immutable identity and path rules, topology-only updates and the v1beta1 preservation payload all depend on admission.
 
 Development snapshots of PR #297 used unreleased names including
 `spec.storage.workload: DaemonSet`, `spec.storage.pools`,
@@ -580,7 +580,7 @@ v1beta1 is the first stable API version. All resources are `garage.rajsingh.info
 
 No. Migrating from v1alpha1 to v1beta1 does not delete or recreate your Garage cluster, buckets, or keys. Garage data lives in PersistentVolumes that the operator never touches during a migration — the operator only reconciles desired state against the Garage Admin API. Updating the `apiVersion` field or patching field formats in etcd is safe.
 
-### Breaking Field Changes
+### Breaking field changes
 
 These fields changed type and require updating existing manifests **before** or **after** upgrading, as the operator cannot deserialize objects with the old format.
 
@@ -651,7 +651,7 @@ admin:
     key: admin-token
 ```
 
-**After (v1beta1):** `enabled` and `bindPort` are removed. The admin API is always enabled on port 3903.
+**After (v1beta1):** `enabled` and `bindPort` are removed. The Admin API is always enabled on port 3903.
 ```yaml
 admin:
   adminTokenSecretRef:
@@ -667,7 +667,7 @@ See [GarageReferenceGrant](docs/reference/custom-resources.md#garagereferencegra
 
 ---
 
-### Upgrade Steps
+### Upgrade steps
 
 The operator's HelmRelease uses `crds: CreateReplace` but Kubernetes blocks removing a version from a CRD's `spec.versions` while objects are still stored in etcd in that format. The upgrade handles this in two steps.
 
