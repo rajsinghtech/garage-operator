@@ -663,7 +663,7 @@ admin:
 
 Cross-namespace references (e.g. a `GarageKey` in `team-a` referencing a `GarageCluster` in `storage`) now require a `GarageReferenceGrant` in the target namespace. Without it, the webhook will reject the resource.
 
-See the [README](README.md#namespace-isolation) for setup details.
+See [GarageReferenceGrant](docs/reference/custom-resources.md#garagereferencegrant) for setup details.
 
 ---
 
