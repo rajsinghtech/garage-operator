@@ -49,7 +49,7 @@ Raw-manifest installs (`install.yaml` or the `config/default` kustomize base)
 have no `ingress.enabled` value: they ship the Ingress RBAC rule but start the
 manager without `--enable-ingress` (and without `--enable-gateway-api`), so
 Ingress exposure stays off until you add the flag. See
-[Raw manifests: website exposure flags](../getting-started/installation.md#raw-manifests-installyaml-kustomize-website-exposure-flags)
+[Raw manifests: website exposure flags](../getting-started/installation.md#raw-manifests-installyaml-or-kustomize)
 for a copy-paste `kubectl patch` and kustomize patch.
 
 ### SECURITY FIX (v0.9.1): cross-namespace cluster grants default to `bucketScope: Referenced`

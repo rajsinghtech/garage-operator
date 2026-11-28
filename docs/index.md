@@ -2,7 +2,7 @@
 
 # Garage Kubernetes Operator
 
-Run [Garage](https://garagehq.deuxfleurs.fr/)—distributed, self-hosted S3-compatible object storage—as a Kubernetes-native service. The operator owns cluster lifecycle, Garage layout, storage identity, gateways, buckets, credentials, and safe day-2 changes.
+This operator runs [Garage](https://garagehq.deuxfleurs.fr/), a self-hosted, distributed S3-compatible object store, on Kubernetes. It creates and updates the cluster, manages the Garage layout, and provisions buckets and S3 keys from Kubernetes resources. It also sequences risky changes like scale-down, node replacement and upgrades, so they don't lose data.
 
 [Install the operator](getting-started/installation.md){ .md-button .md-button--primary }
 [Start with a cluster](getting-started/quickstart.md){ .md-button }
@@ -13,33 +13,33 @@ Run [Garage](https://garagehq.deuxfleurs.fr/)—distributed, self-hosted S3-comp
 
 <div class="feature-card" markdown>
 
-### Storage that survives change
+### Storage that keeps its identity
 
-PVC-backed members, manual `GarageNode` resources, and node-local HostPath pools retain the Garage identity and coordinate layout changes before workloads move.
-
-</div>
-
-<div class="feature-card" markdown>
-
-### Gateways where clients are
-
-Run persistent-identity gateways beside storage, at the edge, or as a management handle for an existing Garage deployment.
+PVC-backed pods, manual `GarageNode` resources and node-local HostPath pools each keep their Garage node identity. The operator updates the layout before it moves or removes anything.
 
 </div>
 
 <div class="feature-card" markdown>
 
-### Kubernetes-native access
+### Gateways next to your clients
 
-Provision buckets, S3 keys, admin tokens, aliases, quotas, lifecycle rules, websites, and optional COSI resources declaratively.
+Run gateways alongside storage, at the edge, or as a management handle for an existing Garage deployment.
 
 </div>
 
 <div class="feature-card" markdown>
 
-### Operator-grade safety
+### Buckets and keys as resources
 
-Admission webhooks, leader election, layout coordination, drain barriers, identity pins, status conditions, and Prometheus integration make failure modes visible.
+Declare buckets, S3 keys, admin tokens, aliases, quotas, lifecycle rules and websites. COSI is optional.
+
+</div>
+
+<div class="feature-card" markdown>
+
+### Checks and visibility
+
+Admission webhooks reject unsafe edits. Status conditions and Prometheus metrics show what the operator is waiting on.
 
 </div>
 
@@ -61,12 +61,12 @@ Admission webhooks, leader election, layout coordination, drain barriers, identi
 
 ## Support boundary
 
-The current release line is `v0.9.x` (first release `v0.9.0`). The operator requires Garage `v2.0.0` or newer and uses Garage's `/v2` Admin API. The built-in Garage image is the digest-pinned, CI-tested `v2.6.0` image; see the [compatibility matrix](reference/compatibility.md) before selecting a different image.
+The current release line is `v0.9.x`. The operator needs Garage `v2.0.0` or newer, because it uses Garage's `/v2` admin API. When you don't set an image, you get the digest-pinned Garage `v2.6.0` that CI tests. Check the [compatibility matrix](reference/compatibility.md) before choosing a different one.
 
-Kubernetes `1.25+` is supported for ordinary cluster shapes. Node-local pools require Kubernetes `1.27+`, a cluster-scoped operator installation, enabled admission/conversion webhooks, leader election, and a workload namespace that permits the required HostPath policy.
+Kubernetes `1.25` or newer works for ordinary clusters. Node-local pools need `1.27` or newer, a cluster-scoped operator install, admission and conversion webhooks, leader election, and a workload namespace that allows the HostPath volumes they use.
 
-!!! warning "The documentation describes the current API contract"
-    Do not infer that every field accepted by an older CRD is active. Some fields are retained for conversion compatibility and are rejected or warned on by admission. The [custom-resource reference](reference/custom-resources.md) calls out supported and compatibility-only fields, while the generated schemas remain the validation source of truth.
+!!! warning "Some CRD fields are accepted but don't do anything"
+    Older CRD versions still accept a few fields that the operator now ignores, rejects or warns about. The [custom-resource reference](reference/custom-resources.md) marks which are which. If a page and the generated schema disagree, the schema is right.
 
 ## Project links
 

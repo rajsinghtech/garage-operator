@@ -1,10 +1,10 @@
 # Quickstart
 
-This creates a small persistent Garage cluster, a bucket, and a scoped S3 key. The example uses `v1beta2` for `GarageCluster`; all other current CRDs are `v1beta1`.
+This page creates a small Garage cluster, a bucket, and an S3 key that can only use that bucket. `GarageCluster` is `v1beta2` in the example. The other resources are `v1beta1`.
 
 ## 1. Create the admin token
 
-The operator needs a token for Garage's Admin API. Keep it in the same namespace as the `GarageCluster`.
+The operator uses this token to call Garage's admin API. The Secret must be in the same namespace as the `GarageCluster`.
 
 ```bash
 kubectl create namespace garage
@@ -52,19 +52,19 @@ kubectl apply -f garagecluster.yaml
 kubectl wait --for=condition=Ready garagecluster/garage -n garage --timeout=10m
 ```
 
-Three storage replicas and `factor: 3` are appropriate for a durable test or production topology only when the cluster has three independent failure domains and sufficient capacity. For a local single-node experiment, use `factor: 1` and `EmptyDir`, and treat the data as disposable.
+Three replicas with `factor: 3` only protect your data if the pods land in three separate failure domains and have enough disk. On a single-node test cluster, use `factor: 1` with `EmptyDir` and treat the data as disposable.
 
 ## 3. Inspect the operator's view
 
 ```bash
 kubectl get garagecluster,garagenode -n garage
 kubectl get garagecluster garage -n garage \
-  -o jsonpath='{.status.phase}{"\\n"}{.status.layoutDiagnosis}{"\\n"}'
+  -o jsonpath='{.status.phase}{"\n"}{.status.layoutDiagnosis}{"\n"}'
 kubectl get garagecluster garage -n garage \
   -o jsonpath='{.status.conditions}'
 ```
 
-`Ready=True` means the requested shape is reconciled. It does not mean every object has been backed up or that an external federation peer is healthy; inspect the health conditions and the [operations guide](../operations/day-2.md).
+`Ready=True` means the cluster matches what you asked for. It says nothing about backups or the health of a federation peer. For those, read the health conditions and the [day-2 guide](../operations/day-2.md).
 
 ## 4. Create a bucket and key
 
@@ -95,6 +95,8 @@ spec:
       write: true
 ```
 
+Save both documents as `bucket-and-key.yaml`, then apply them:
+
 ```bash
 kubectl apply -f bucket-and-key.yaml
 kubectl wait --for=condition=Ready garagebucket/app-data -n garage --timeout=5m
@@ -103,11 +105,11 @@ kubectl get secret app-key -n garage \
   -o jsonpath='{.data.endpoint}' | base64 --decode; echo
 ```
 
-The generated Secret contains `access-key-id`, `secret-access-key`, `endpoint`, `host`, `scheme`, and `region` unless a `secretTemplate` changes those names or omits optional values. See [buckets and credentials](../how-to/buckets-and-credentials.md) for least-privilege and import patterns.
+The Secret has `access-key-id`, `secret-access-key`, `endpoint`, `host`, `scheme` and `region`, unless a `secretTemplate` renames or drops some. [Buckets and credentials](../how-to/buckets-and-credentials.md) covers narrower permissions and importing existing keys.
 
 ## 5. Test S3 access
 
-Use an S3 client from a Pod that can reach the cluster Service. The default endpoint for this example is `http://garage.garage.svc:3900`.
+Use an S3 client in a Pod that can reach the cluster's Service. In this example the endpoint is `http://garage.garage.svc:3900`.
 
 ```bash
 kubectl -n garage get secret app-key \
@@ -116,11 +118,11 @@ kubectl -n garage get secret app-key \
   -o jsonpath='{.data.secret-access-key}' | base64 -d; echo
 ```
 
-Do not expose the Admin API or RPC port to untrusted networks. Publish S3 through the Service, gateway, Ingress, or Gateway API path appropriate for your environment.
+Don't expose the admin API or the RPC port to untrusted networks. To publish S3, use the Service, a gateway, an Ingress or the Gateway API.
 
 ## Next steps
 
 - [Choose a topology](topologies.md) before adding gateways or federation.
 - [Manage buckets and credentials](../how-to/buckets-and-credentials.md).
-- [Understand identity and layout](../concepts/storage-and-layout.md) before scaling, replacing, or deleting storage.
+- [Read about identity and layout](../concepts/storage-and-layout.md) before you scale, replace or delete storage.
 - [Enable monitoring](../how-to/monitoring.md).
