@@ -48,9 +48,36 @@ def test_new_minor_release_starts_a_new_line():
     assert "0.8" not in got
 
 
+def test_historical_wording_keeps_the_release_it_describes():
+    src = """Operators up to v0.9.3 do not export the `cluster` label.
+Operator releases up to `v0.9.3` could stay at PreparationBlocked.
+Fixed after v0.9.3; broken through 0.9.3, and v0.9.3 or earlier is affected.
+IMAGE=ghcr.io/rajsinghtech/garage-operator:v0.9.3
+helm install --version 0.9.3
+"""
+    got = mod.rewrite(src, "v0.9.3", "v0.9.4")
+    assert "Operators up to v0.9.3 do not export" in got
+    assert "releases up to `v0.9.3` could stay" in got
+    assert "through 0.9.3," in got
+    assert "v0.9.3 or earlier" in got
+    assert "IMAGE=ghcr.io/rajsinghtech/garage-operator:v0.9.4" in got
+    assert "--version 0.9.4" in got
+    assert "Fixed after v0.9.4" in got
+
+
+def test_historical_wording_survives_a_longer_version_prefix():
+    # "up to v0.9.30" is not "up to v0.9.3": it must be left alone as well,
+    # and the pin rewrite must not touch it either way.
+    got = mod.rewrite("up to v0.9.30 and pin v0.9.3\n", "v0.9.3", "v0.9.4")
+    assert "up to v0.9.30" in got
+    assert "pin v0.9.4" in got
+
+
 if __name__ == "__main__":
     test_rewrites_v_prefixed_and_plain_versions()
     test_patch_release_keeps_first_release_of_the_line()
     test_patch_release_from_the_first_release_keeps_it()
     test_new_minor_release_starts_a_new_line()
+    test_historical_wording_keeps_the_release_it_describes()
+    test_historical_wording_survives_a_longer_version_prefix()
     print("ok")
