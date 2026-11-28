@@ -35,7 +35,9 @@ through a quiet period (at least about 11 minutes, longer with a large
 `network.rpcTimeout`). Progress is kept in `status.redundancy`, so an operator
 restart resumes with the node it was on.
 
-**Nothing starts on upgrade.** Upgrading the operator, or adopting an existing
+### When a proof starts
+
+Nothing starts on upgrade. Upgrading the operator, or adopting an existing
 cluster, only records a baseline and reports
 `FullyReplicated=Unknown/NotVerified`. Garage pod restarts, node outages and
 block errors start nothing either. A proof starts only when you set the
@@ -57,7 +59,9 @@ spec:
 
 The flag is off by default and ignored on a federation `Follower` site.
 
-**Throttle first.** Only Garage's tranquility settings slow the repairs down;
+### Throttle first
+
+Only Garage's tranquility settings slow the repairs down;
 the operator has no rate setting of its own. A blocks repair queues every
 block of the node for resync, and `spec.workers.resyncTranquility` is the
 pause Garage takes between resync operations. On busy or shared disks, raise
@@ -75,6 +79,8 @@ kubectl wait garagecluster garage -n storage \
 kubectl get garagecluster garage -n storage \
   -o jsonpath='{.status.redundancy.verification.phase}{" "}{.status.redundancy.verification.currentNodeId}{"\n"}'
 ```
+
+### Federations
 
 In a federation each site proves only its own storage nodes: the nodes of
 its own non-external `GarageNode`s. Request the proof on each site you want
@@ -98,7 +104,9 @@ hold-down passes, so nothing is left holding a lock. A federated site
 without `spec.layoutManagement.siteRole` runs nothing and reports
 `Unknown/SiteRoleUnset`; see [Federation](../how-to/federation.md).
 
-**Limits of the turn-taking.** Sites see each other only through Garage's
+### Limits of the turn-taking
+
+Sites see each other only through Garage's
 worker list, so the hold-down is a best effort, not a lock:
 
 - Do not bump the `verify-redundancy` annotation on two sites at once. Two
@@ -115,13 +123,17 @@ Request one site at a time, in a quiet window, with
 `spec.layoutManagement.redundancyVerification.onTopologyChange` off on busy
 fleets, so a topology change never starts repairs on its own.
 
-Watch which node is behind:
+### Watching progress
+
+To see which node is behind:
 
 ```bash
 kubectl get garagecluster garage -n storage -o jsonpath='{range .status.redundancy.nodes[*]}{.nodeId}{" queue="}{.resyncQueueLength}{" errors="}{.blockErrors}{" tables="}{.metadataSyncPartitions}{" repair="}{.blockRepairProgress}{"\n"}{end}'
 ```
 
-**Unreachable nodes are deferred, not waited on.** A storage node that is
+### Unreachable nodes and failed repairs
+
+The proof defers unreachable nodes instead of waiting on them. A storage node that is
 down or not answering when its turn comes is skipped and listed in
 `status.redundancy.deferredNodes` with reason `Down` or `NotReporting` and a
 `retryAfter` time. The proof goes on with the other nodes and ends at
@@ -158,113 +170,77 @@ the queue stays small until its metadata has synced.
 
 ## Lost source identity
 
-First determine whether the Garage identity survived.
+Start by working out whether the Garage identity survived.
 
-If the metadata identity and `status.nodeId` are intact and only data blocks
-need repair, keep the same `GarageNode` and its metadata/data claims in place.
-After restoring the disk or path, run the targeted Garage repair from a healthy
-Admin endpoint:
+### The identity survived
+
+If the metadata and `status.nodeId` are intact and only data blocks need repair, keep the same `GarageNode` and its claims. Restore the disk or path, then run a blocks repair from a healthy admin endpoint:
 
 ```bash
 garage repair -a --yes blocks
 ```
 
-If the metadata was lost or replaced and the process reports a new Garage ID,
-do not disable the admission webhooks, remove the `GarageNode` finalizer, or
-delete the old claims. The operator retains the old positive-capacity
-`status.nodeId`, refuses to assign the replacement identity, and fences the
-replacement until the old role has been handled. Pair the exact identity
-acknowledgement with the drain request:
+### The identity was lost
 
-```bash
-kubectl annotate garagenode garage-storage-a -n storage \
-  garage.rajsingh.info/drain=true \
-  garage.rajsingh.info/acknowledge-lost-source=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-```
+If the metadata was lost or replaced and the process comes up with a new Garage ID, don't disable the admission webhooks, remove the `GarageNode` finalizer, or delete the old claims. The operator keeps the old `status.nodeId` and refuses to assign the new identity. It fences the replacement until the old role is dealt with.
 
-The operator verifies that Garage reports the exact identity down and that the
-replacement has no committed or staged role. From a healthy Garage Admin
-endpoint, remove and review the exact dead role, then apply that one staged
-change:
+1. Request the drain and name the exact old identity:
 
-```bash
-garage layout remove 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-garage layout show
-garage layout apply --version <current version + 1>
-```
+    ```bash
+    kubectl annotate garagenode garage-storage-a -n storage \
+      garage.rajsingh.info/drain=true \
+      garage.rajsingh.info/acknowledge-lost-source=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    ```
 
-Run these from a healthy storage Pod, never from the lost slot. After the
-first preflight the operator fences the lost slot: its StatefulSet stays at
-`replicas: 0` (or its node-local activation is removed) for the rest of the
-recovery. Do not scale it back up; the operator reverts that. Every later
-preflight, layout read and block-resync check goes through the cluster Admin
-endpoint or one proven healthy peer, never the lost slot's own Pod.
+    The operator checks that Garage reports that identity as down and that the replacement has no committed or staged role.
 
-The operator does not depend on who removed the role, so it handles a layout
-you already edited by hand:
+2. From a healthy storage Pod, remove the dead role, review the result, and apply that one staged change. Never run these from the lost slot.
 
-- **Removal staged and applied** (the steps above): the operator checks that
-  the exact acknowledged ID is down, has no current role, and has drained from
-  layout history. It then records the destination-only proof in
-  `status.storageDrain` and waits for the surviving nodes' block-resync quiet
-  period. It writes nothing to the layout. Garage keeps the previous layout
-  version `Draining` until every node that held a role in it has acknowledged
-  the new one, and a dead node never will, so `DrainPrepared` can also wait on
-  `layout version(s) N are still draining`. Compare the Ack/Sync columns of
-  `garage layout history`: if only the lost source lags, use the
-  `skip-dead-nodes` request below.
-- **Removal staged but not applied:** `DrainPrepared` stays `False` with a
-  message naming the exact `garage layout apply --version N` to run. The
-  operator never applies a staging area it did not write, because it may hold
-  unrelated changes. Review it with `garage layout show`, then apply it, or
-  revert it with `garage layout revert`.
-- **Role still committed:** `DrainPrepared` stays `False` until you remove and
-  apply the exact role.
+    ```bash
+    garage layout remove 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    garage layout show
+    garage layout apply --version <current version + 1>
+    ```
 
-If Garage refuses the removal because too few positive-capacity nodes would
-remain for the replication factor, add capacity first. In this recovery the
-operator never removes a role itself, and it acts only on the exact
-acknowledged ID.
+3. Wait for `DrainPrepared=True` with reason `PreparedForDeletion` and review the parent's `status.storageDrain`. Then delete the exact `GarageNode`. If `DrainPrepared` is waiting on a layout version that is still draining, see [below](#a-dead-node-holds-the-old-layout-version-open).
 
-If a dead identity still prevents the previous layout version from draining,
-review the entire layout and `garage layout history` before using the explicit
-cluster-wide recovery request. The operator removes the annotation once Garage
-accepted the call (also when Garage reports nothing to skip), so check the
-operator log for `ackUpdated`:
+    ```bash
+    kubectl delete garagenode garage-storage-a -n storage
+    ```
+
+After the first preflight, the operator fences the lost slot. Its StatefulSet stays at `replicas: 0` (or its node-local activation is removed) until the recovery is over. Don't scale it back up, because the operator reverts that. From then on, every preflight, layout read and block-resync check goes through the cluster admin endpoint or a healthy peer, never through the lost slot's own Pod.
+
+For an operator-owned Auto-mode slot, the finalizer records the exact UIDs of the retained PVCs in the parent before it releases the old `GarageNode`. The parent can then recreate the slot and hand over only those claims, so leave the retained metadata and data PVCs alone until that finishes. None of this restores blocks that existed only on the lost source.
+
+!!! note "Operators up to v0.9.3"
+    These releases could stay at `PreparationBlocked` with `... StatefulSet ... must desire exactly one Pod before operator token activation` ([#659](https://github.com/rajsinghtech/garage-operator/issues/659)). Upgrading the operator clears it. You don't need to change the annotations or the layout.
+
+### If you already edited the layout by hand
+
+The operator doesn't care who removed the role. What happens depends on where the layout stands:
+
+| State of the layout | What the operator does |
+| --- | --- |
+| Removal staged and applied (step 2 above) | Checks that the acknowledged ID is down, has no current role and has drained out of the layout history. It records the proof in `status.storageDrain`, waits for the surviving nodes' block-resync quiet period, and writes nothing to the layout. |
+| Removal staged but not applied | `DrainPrepared` stays `False`, and its message names the exact `garage layout apply --version N` to run. The operator never applies a staging area it didn't write, because it may hold unrelated changes. Review it with `garage layout show`, then apply it or run `garage layout revert`. |
+| Role still committed | `DrainPrepared` stays `False` until you remove the exact role and apply the change. |
+
+If Garage refuses the removal because too few positive-capacity nodes would be left for the replication factor, add capacity first. The operator never removes a role itself in this recovery, and it only acts on the exact ID you acknowledged.
+
+### A dead node holds the old layout version open
+
+Garage keeps the previous layout version in `Draining` until every node that had a role in it has acknowledged the new version. A dead node never will. `DrainPrepared` can then wait on `layout version(s) N are still draining`. Compare the Ack and Sync columns in `garage layout history`. If only the lost source lags behind, ask the operator to skip it. First read the whole layout and `garage layout history`:
 
 ```bash
 kubectl annotate garagecluster garage -n storage \
   garage.rajsingh.info/skip-dead-nodes=true
 ```
 
-`skip-dead-nodes` raises the acknowledgement tracker of every node the serving
-Garage currently sees down, not only the lost source. Add
-`garage.rajsingh.info/allow-missing-data=true` only when the old data is
-provably unrecoverable and the surviving replicas are sufficient: it raises the
-acknowledgement and sync trackers of *every* node, so Garage stops waiting for
-metadata to reach the new layout and may serve reads from nodes that have not
-received their copies yet. Expect missing-object errors until the resync
-finishes. With a replication factor of 3 and three healthy nodes left it is
-normally unnecessary, because Garage needs only a write quorum of each old
-partition's nodes to have synced.
+The operator removes the annotation once Garage accepts the call, including when Garage reports there was nothing to skip. Check the operator log for `ackUpdated` to see what happened.
 
-Wait for `DrainPrepared=True` with reason `PreparedForDeletion`, review the
-parent `status.storageDrain`, and only then delete the exact `GarageNode`.
-Operator releases up to v0.9.3 could stay at `PreparationBlocked` here with
-`... StatefulSet ... must desire exactly one Pod before operator token
-activation` ([#659](https://github.com/rajsinghtech/garage-operator/issues/659)).
-Upgrading the operator clears it without any change to the annotations or the
-layout.
+`skip-dead-nodes` advances the acknowledgement tracker of every node the serving Garage currently sees as down, not only the lost source.
 
-```bash
-kubectl delete garagenode garage-storage-a -n storage
-```
-
-For an operator-owned Auto-mode storage slot, the finalizer records exact
-retained PVC UIDs in the parent before releasing the old `GarageNode`. The
-parent can then recreate the same slot and transfer only those exact claims;
-leave retained metadata/data PVCs in place until that handoff completes. This
-cannot restore blocks that existed only on the lost source.
+Add `garage.rajsingh.info/allow-missing-data=true` only when the old data is definitely unrecoverable and the surviving replicas are enough. It advances the acknowledgement and sync trackers of every node, so Garage stops waiting for metadata to reach the new layout and may serve reads from nodes that haven't received their copies yet. Expect missing-object errors until resync finishes. With replication factor 3 and three healthy nodes left you normally don't need it, because Garage only needs a write quorum of each old partition's nodes to have synced.
 
 ## Federated site deletion
 

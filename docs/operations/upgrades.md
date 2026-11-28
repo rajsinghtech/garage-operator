@@ -1,6 +1,6 @@
 # Upgrade and migration
 
-Upgrade the operator chart and the Garage image as separate changes when possible. Read the release notes and compatibility matrix before changing a major behavior, API shape, storage template, or reserved environment.
+Upgrade the operator chart and the Garage image as separate changes where you can. Before an upgrade that changes behavior, an API shape, a storage template or a reserved environment variable, read the release notes and the compatibility matrix.
 
 ## Chart upgrade
 
@@ -27,30 +27,13 @@ CRDs are upgraded separately by Helm's CRD mechanism. Back up custom resources b
 
 ### Ingress exposure is opt-in (chart `ingress.enabled`)
 
-Releases before the `ingress.enabled` value always granted the operator
-create/delete/patch/update/watch on `networking.k8s.io/ingresses` cluster-wide
-and always watched Ingresses. Now this is controlled by the chart value
-`ingress.enabled` (default `false`, like `gatewayAPI.enabled`), which renders
-the `--enable-ingress` flag (`ENABLE_INGRESS`) and the Ingress RBAC rules, and
-registers the Ingress watch only when set.
+Older releases always had create, delete, patch, update and watch rights on `networking.k8s.io/ingresses` cluster-wide, and always watched Ingresses. Now the chart value `ingress.enabled` (default `false`, like `gatewayAPI.enabled`) controls this. When it's set, the chart adds the `--enable-ingress` flag (`ENABLE_INGRESS`) and the Ingress RBAC rules, and the operator registers the Ingress watch. When it isn't, the operator has no Ingress permissions at all.
 
-If any `GarageBucket` sets `spec.websiteExposure.ingress`, upgrade with
-`--set ingress.enabled=true` (or add `ingress: {enabled: true}` to your values
-file). Otherwise the bucket reports `WebsiteExposed=False` with reason
-`IngressDisabled`; Ingresses created by the earlier release are left in place
-(they keep serving and are still garbage-collected with their bucket) but are
-no longer reconciled or cleaned up by the operator until you enable the value.
-Installs that do not use Ingress exposure need no change and now run without
-any Ingress RBAC. `--reuse-values` upgrades from a release without the value
-render the new default (disabled), so pass `--set ingress.enabled=true`
-explicitly if you need it.
+If any `GarageBucket` sets `spec.websiteExposure.ingress`, upgrade with `--set ingress.enabled=true` (or put `ingress: {enabled: true}` in your values file). Otherwise the bucket reports `WebsiteExposed=False` with reason `IngressDisabled`. Ingresses that an earlier release created stay in place. They keep serving and are still garbage-collected with their bucket, but the operator no longer reconciles or cleans them up until you enable the value. If you don't use Ingress exposure, you don't need to change anything.
 
-Raw-manifest installs (`install.yaml` or the `config/default` kustomize base)
-have no `ingress.enabled` value: they ship the Ingress RBAC rule but start the
-manager without `--enable-ingress` (and without `--enable-gateway-api`), so
-Ingress exposure stays off until you add the flag. See
-[Raw manifests: website exposure flags](../getting-started/installation.md#raw-manifests-installyaml-or-kustomize)
-for a copy-paste `kubectl patch` and kustomize patch.
+`--reuse-values` upgrades from a release without the value get the new default (disabled), so pass `--set ingress.enabled=true` explicitly if you need it.
+
+Raw-manifest installs (`install.yaml` or the `config/default` kustomize base) have no `ingress.enabled` value. They ship the Ingress RBAC rule but start the manager without `--enable-ingress` and `--enable-gateway-api`, so Ingress exposure stays off until you add the flag. [Raw manifests](../getting-started/installation.md#raw-manifests-installyaml-or-kustomize) has a `kubectl patch` and a kustomize patch you can copy.
 
 ### SECURITY FIX (v0.9.1): cross-namespace cluster grants default to `bucketScope: Referenced`
 
