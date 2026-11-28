@@ -1,6 +1,6 @@
 # Helm values
 
-The chart is `oci://ghcr.io/rajsinghtech/charts/garage-operator`. The complete, commented values file is [`charts/garage-operator/values.yaml`](https://github.com/rajsinghtech/garage-operator/blob/main/charts/garage-operator/values.yaml); this page highlights production decisions.
+The chart is `oci://ghcr.io/rajsinghtech/charts/garage-operator`. The commented [`values.yaml`](https://github.com/rajsinghtech/garage-operator/blob/main/charts/garage-operator/values.yaml) lists every value. This page covers the ones that matter most for a production install.
 
 ## Installation and security
 
@@ -13,7 +13,7 @@ The chart is `oci://ghcr.io/rajsinghtech/charts/garage-operator`. The complete, 
 | `webhooks.certManager.enabled` | `true` | Use cert-manager for webhook certificates |
 | `crds.install` | `true` | Install CRDs with Helm |
 | `crds.keep` | `true` | Keep CRDs on uninstall |
-| `rbac.create` | `true` | Set false only when supplying equivalent roles yourself |
+| `rbac.create` | `true` | Set to `false` only if you supply equivalent roles yourself |
 | `securityContext` | restrictive | Read-only root filesystem, no privilege escalation, drop all capabilities |
 
 ## Images and resources
@@ -84,11 +84,10 @@ helm template garage-operator \
   --version 0.9.4 \
   --namespace garage-operator-system \
   --values values.yaml > rendered.yaml
-helm lint charts/garage-operator
 ```
 
 ## Values that affect application behavior
 
-`webhooks.failurePolicy` applies to ordinary webhooks; managed-PVC identity protection remains fail-closed. `extraObjects` renders additional templated Kubernetes objects and should be reviewed as part of the release. Pod security, tolerations, affinity, topology spread, and priority settings affect only the operator Pod; Garage workload scheduling belongs in `GarageCluster`/`GarageNode` specs.
+`webhooks.failurePolicy` applies to the ordinary webhooks. The webhook that protects managed PVCs always fails closed. `extraObjects` renders extra templated Kubernetes objects, so review it as part of each release. Pod security, tolerations, affinity, topology spread and priority settings affect only the operator Pod. Set Garage Pod scheduling in `GarageCluster` and `GarageNode` specs.
 
 See [installation](../getting-started/installation.md) for namespace scoping and [monitoring](../how-to/monitoring.md) for the chart's monitoring integrations.

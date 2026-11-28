@@ -1,5 +1,17 @@
 # Migration Guide
 
+Notes for moving between operator releases and API versions. For the upgrade procedure itself, see [Upgrades](docs/operations/upgrades.md). Find your situation here:
+
+| If you... | Read |
+| --- | --- |
+| Still use `GarageBucket` `v1alpha1` | [v1alpha1 deprecation](#garagebucket-v1alpha1-deprecation-stops-being-served-in-v0100) (removed in v0.10.0) |
+| Let other namespaces reference your cluster | [bucketScope change in v0.9.1](#security-fix-garagereferencegrant-bucketscope-v091) |
+| Use or plan node-local pools | [Node-local pools](#node-local-pools-v070) |
+| Override `GARAGE_RPC_SECRET` or `GARAGE_CONFIG_FILE` | [Reserved Garage environment variables](#reserved-garage-environment-variables-v070) |
+| Run gateways, or two separate storage and gateway clusters | [Gateway tier](#gateway-tier-v05x-and-later), [v1beta2 GarageCluster](#v1beta2-garagecluster-unified-storage--gateway-tiers-issue-166) |
+| Have v1beta1 `GarageCluster` manifests | [TL;DR for existing v1beta1 users](#tldr-for-existing-v1beta1-users) |
+| Are on `v1alpha1` resources from before v0.5 | [v1alpha1 → v1beta1](#v1alpha1--v1beta1) |
+
 ## GarageBucket `v1alpha1` Deprecation (Stops Being Served in v0.10.0)
 
 `GarageBucket` `garage.rajsingh.info/v1alpha1` is deprecated and emits an API
@@ -34,13 +46,7 @@ v1beta1/v1beta2 clusters that do not declare node-local pools require no API mig
 Existing Manual SMB, Ceph, PVC, and external GarageNodes remain valid and can
 coexist with pools in the same physical-site GarageCluster.
 
-Pools follow the operator-wide Garage v2.0.0 minimum because the layout-history,
-repair-worker, and block-error endpoints they use are present in Admin API v2;
-the built-in default image (Garage v2.6.0) is the tested default. Pools also require a cluster-scoped
-operator installation and the validating and conversion webhooks. The shipped
-webhook configurations use `failurePolicy: Fail`; disabling them is unsupported
-because prepared storage deletion, immutable identity/path rules, topology-only
-updates, and the v1beta1 preservation payload all depend on admission.
+Pools need Garage v2.0.0 or newer, like the rest of the operator, because the layout-history, repair-worker and block-error endpoints they use are all in admin API v2. The built-in default image (Garage v2.6.0) is the one CI tests. Pools also need a cluster-scoped operator install and the validating and conversion webhooks. The shipped webhook configurations use `failurePolicy: Fail`. Don't disable the webhooks: prepared storage deletion, the immutable identity and path rules, topology-only updates and the v1beta1 preservation payload all depend on admission.
 
 Development snapshots of PR #297 used unreleased names including
 `spec.storage.workload: DaemonSet`, `spec.storage.pools`,
