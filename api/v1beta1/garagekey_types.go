@@ -485,7 +485,7 @@ type KeyBucketAccess struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:storageversion
 // +kubebuilder:subresource:status
-// +kubebuilder:resource:shortName=gk,categories=garage
+// +kubebuilder:resource:shortName=gk,categories=garage,singular=garagekey
 // +kubebuilder:printcolumn:name="Cluster",type="string",JSONPath=".spec.clusterRef.name"
 // KeyID always equals AccessKeyID in Garage v2, so it is shown only with -o wide.
 // +kubebuilder:printcolumn:name="KeyID",type="string",JSONPath=".status.keyId",priority=1
