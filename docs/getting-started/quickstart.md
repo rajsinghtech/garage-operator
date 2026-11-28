@@ -4,7 +4,7 @@ This page creates a small Garage cluster, a bucket, and an S3 key that can only 
 
 ## 1. Create the admin token
 
-The operator uses this token to call Garage's admin API. The Secret must be in the same namespace as the `GarageCluster`.
+The operator uses this token to call Garage's Admin API. The Secret must be in the same namespace as the `GarageCluster`.
 
 ```bash
 kubectl create namespace garage
@@ -118,7 +118,7 @@ kubectl -n garage get secret app-key \
   -o jsonpath='{.data.secret-access-key}' | base64 -d; echo
 ```
 
-Don't expose the admin API or the RPC port to untrusted networks. To publish S3, use the Service, a gateway, an Ingress or the Gateway API.
+Don't expose the Admin API or the RPC port to untrusted networks. To publish S3, use the Service, a gateway, an Ingress or the Gateway API.
 
 ## Next steps
 

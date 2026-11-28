@@ -7,8 +7,8 @@ in HostPath directories.
 If you are coming from the upstream Garage Helm chart's DaemonSet deployment,
 this is the equivalent feature. Each `nodeLocalPools` entry is realized as one
 operator-managed **DaemonSet**. The field is named for the storage contract it
-provides — one independently identified Garage process per selected Node,
-backed by that Node's HostPaths — rather than for the workload kind, because
+provides (one independently identified Garage process per selected Node,
+backed by that Node's HostPaths) rather than for the workload kind, because
 the DaemonSet is an implementation detail the operator coordinates, not a mode
 you select. See [Garage semantics](#garage-semantics) for why that distinction
 matters to the layout.
@@ -43,8 +43,8 @@ The pool name identifies operator-owned membership; it never supplies a Garage
 zone. `spec.zone` or `zoneFrom` remains an independent failure-domain decision.
 Floating PVC, SMB, Ceph, external, and exceptional `GarageNode` members keep
 their own Garage identities and filesystems; their storage is not a shared
-filesystem merged with a pool's HostPath data. One `nodeLocalPools` entry—the
-normal node-local deployment—produces one DaemonSet spanning all selected
+filesystem merged with a pool's HostPath data. One `nodeLocalPools` entry (the
+normal node-local deployment) produces one DaemonSet spanning all selected
 Kubernetes Nodes. Multiple entries produce multiple DaemonSets for disjoint
 local-disk profiles.
 
@@ -690,7 +690,7 @@ Kubernetes layer so Garage can maintain its marker and move blocks.
 
 Paths may be added and an old path may be retained as read-only for Garage's
 staged migration flow, but this release never detaches an existing path in
-place—even after it becomes read-only. Garage exposes no authoritative
+place, even after it becomes read-only. Garage exposes no authoritative
 cluster-wide proof that a particular directory is empty on every selected
 Node. Admission and the runtime disk-layout record therefore reject all path
 removal and remapping.

@@ -330,7 +330,7 @@ fields for one identity.
 
 ```yaml
 spec:
-  image: registry.example.com/garage:v2.3.0
+  image: registry.example.com/garage:v2.6.0
   imagePullPolicy: IfNotPresent
   imagePullSecrets:
     - name: garage-registry

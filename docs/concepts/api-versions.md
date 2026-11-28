@@ -37,7 +37,7 @@ Conversion and validation require the webhook Service and its certificate. Insta
 
 The operator uses Garage's `/v2` Admin API and requires Garage `v2.0.0+`. Newer fields may be ignored by older Garage releases because Garage's TOML parser accepts unknown keys. The operator reports `LifecycleConfigured=False` when a lifecycle rule does not take effect and documents version-specific fields in the [compatibility matrix](../reference/compatibility.md).
 
-## Planned Deprecations and Next-API-Version Cleanups
+## Planned deprecations and next-API-version cleanups
 
 - **`GarageBucket` `v1alpha1` (`v0.10.0`):** Remains `served: true` with an API deprecation warning through `v0.9.x`, then transitions to `served: false` in `v0.10.0`. The non-served entry stays in CRD `spec.versions` until stored-version migration is complete.
 - **Next API version (`v1beta2` / `v1`) cleanup bundle:**

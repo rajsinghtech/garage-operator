@@ -79,7 +79,7 @@ The `factor=N` in the annotation must equal `spec.replication.factor` in the sam
 
 The operator refuses to start when:
 
-- the cluster isn't in Auto mode, or `spec.remoteClusters` is set;
+- the cluster isn't in Auto mode, has no storage tier, has `nodeLocalPools`, or has `spec.remoteClusters` set;
 - there are fewer than N storage nodes;
 - any storage node has per-node config overrides (multi-disk `dataPaths`, fsync, network, `publicEndpoint`, logging). Its `<node>-config` can't be refreshed while the node is suspended, so the node would come back at the old factor and leave the cluster with mixed factors. Remove the overrides or change the factor by hand.
 

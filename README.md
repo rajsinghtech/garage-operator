@@ -82,9 +82,9 @@ If you use a policy controller, pin images by digest and require the signature. 
 
 You choose the Garage version with `GarageCluster.spec.image`, `GarageNode.spec.image` or the chart's `defaultGarageImage`. The chart's `appVersion` is the operator's version, not Garage's.
 
-**Garage v2.0.0 or newer is required.** The operator talks only to the `/v2` admin API, which first shipped in v2.0.0. Against Garage 0.x or 1.x every admin call returns 404 and no cluster reconciles. Garage v3 is not supported yet either.
+**Garage v2.0.0 or newer is required.** The operator talks only to the `/v2` Admin API, which first shipped in v2.0.0. Against Garage 0.x or 1.x every admin call returns 404 and no cluster reconciles. Garage v3 is not supported yet either.
 
-When `spec.image` is unset, the operator uses `dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013`. That is the version most of CI runs against. CI also runs the core bucket and key path on v2.4.1 and v2.0.0, and nightly on Garage's `main-v2` branch. Other v2 releases should work, because the admin API is the same, but they aren't tested one by one. The [compatibility matrix](docs/reference/compatibility.md) has the full list, including Garage releases with known problems.
+When `spec.image` is unset, the operator uses `dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013`. That is the version most of CI runs against. CI also runs the core bucket and key path on v2.4.1 and v2.0.0, and nightly on Garage's `main-v2` branch. Other v2 releases should work, because the Admin API is the same, but they aren't tested one by one. The [compatibility matrix](docs/reference/compatibility.md) has the full list, including Garage releases with known problems.
 
 A few fields need a newer Garage than v2.0.0:
 

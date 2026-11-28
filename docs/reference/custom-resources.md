@@ -371,36 +371,18 @@ The [annotations and conditions reference](operations.md) lists their meanings.
 
 ### Spec
 
-`clusterRef` selects the cluster. `deletionPolicy` controls whether deleting
-the Kubernetes resource deletes the remote bucket: `Delete` is the default and
-preserves the existing behavior; `Retain` removes Kubernetes management while
-leaving the Garage bucket, objects, aliases, permissions, and configuration
-untouched. `bucketId` pins an existing Garage bucket and
-prevents replacement; after the first reconciliation the operator records the
-resolved ID in `status.bucketId`, and the field can then be removed from the
-manifest — the operator keeps reconciling the recorded bucket. Re-pointing
-`bucketId` at a different bucket remains rejected; a bucket ID can also be
-claimed by only one `GarageBucket` per GarageCluster. `globalAlias` defaults
-from the object name when omitted; `localAliases` create key-scoped aliases.
-`quotas` supports `maxSize` and `maxObjects`; omit a field for no limit, because
-Garage enforces `0` as a hard limit that rejects writes. `website` manages
-`indexDocument` and `errorDocument`; routing rules and redirect-all behavior
-must be configured through S3 APIs. `lifecycle` supports Garage's subset of
-S3 expiration and incomplete-multipart rules and is evaluated asynchronously
-by Garage's lifecycle worker. `keyPermissions` and
-`GarageKey.spec.bucketPermissions` are equivalent declaration directions and
-are merged when both describe the same grant. `websiteExposure` (requires `website.enabled`) creates an
-`Ingress` or a Gateway API `HTTPRoute` (exactly one of the two) in the
-**bucket's** namespace that routes the canonical
-`<globalAlias><webApi.rootDomain>` — or the listed `hostnames` — to the
-cluster web API Service (`<cluster>-gateway` for unified clusters) or an
-explicit `backendRef` override. An HTTPRoute accepts any listed hostname
-(non-canonical ones get a `URLRewrite` back to the canonical host); an
-Ingress only accepts the canonical host or the global alias, because it
-cannot rewrite the Host header. Ingress is same-namespace only; an
-HTTPRoute crosses namespaces through a Gateway API `ReferenceGrant` in the
-cluster's namespace. `ingress.tlsSecretName` fills the Ingress TLS section
-and is ignored for `HTTPRoute`s.
+- `clusterRef` selects the cluster.
+- `deletionPolicy` decides whether deleting the Kubernetes resource also deletes the Garage bucket. `Delete` is the default. `Retain` stops Kubernetes managing the bucket and leaves the bucket, its objects, aliases, permissions and configuration alone.
+- `bucketId` pins an existing Garage bucket so it can't be replaced. After the first reconciliation the operator records the ID in `status.bucketId`. You can then remove the field from the manifest, and the operator keeps reconciling the recorded bucket. Pointing `bucketId` at a different bucket is rejected, and one bucket ID can belong to only one `GarageBucket` per cluster.
+- `globalAlias` defaults to the object's name. `localAliases` create key-scoped aliases.
+- `quotas` takes `maxSize` and `maxObjects`. Leave a field out for no limit: Garage treats `0` as a hard limit and rejects writes.
+- `website` manages `indexDocument` and `errorDocument`. Routing rules and redirect-all must be set through the S3 API.
+- `lifecycle` supports Garage's subset of S3 expiration and incomplete-multipart rules. Garage's lifecycle worker evaluates them asynchronously.
+- `keyPermissions` and `GarageKey.spec.bucketPermissions` are two ways to declare the same grants. They're merged when both describe the same grant.
+- `websiteExposure` needs `website.enabled`. It creates an `Ingress` or a Gateway API `HTTPRoute` (exactly one) in the bucket's namespace. The route sends the canonical hostname `<globalAlias><webApi.rootDomain>`, or the hostnames you list, to the cluster's web API Service (`<cluster>-gateway` for unified clusters) or to an explicit `backendRef`.
+    - An `HTTPRoute` accepts any listed hostname and rewrites non-canonical ones to the canonical host. An `Ingress` accepts only the canonical host or the global alias, because it can't rewrite the Host header.
+    - An Ingress must be in the same namespace. An HTTPRoute can cross namespaces through a Gateway API `ReferenceGrant` in the cluster's namespace.
+    - `ingress.tlsSecretName` fills the Ingress TLS section. It is ignored for an `HTTPRoute`.
 
 Bucket and key references can name a namespace; cross-namespace grants must be
 approved by a `GarageReferenceGrant` in the cluster's namespace.
