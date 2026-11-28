@@ -88,6 +88,22 @@ addresses). On consuming federated sites, configure
 `remoteClusters[].connection.gatewayRpcEndpointTemplate` only when the remote
 gateway workload actually publishes matching per-ordinal routes.
 
+## Advertising an RPC address for an edge gateway
+
+For the storage cluster to dial back to an edge gateway, the gateway needs an address that Garage advertises as its RPC address. The operator uses the first of these that is set:
+
+1. `spec.gateway.rpcPublicAddr`. Prefer this for an edge gateway, because it has no storage tier to inherit from.
+2. `spec.network.rpcPublicAddr`.
+3. `spec.publicEndpoint`. The operator derives the address from the Kubernetes Service status.
+
+If none is set, the gateway runs forward-only. Garage advertises the Pod IP, the reverse connection can't succeed, and the validating webhook warns. That is a supported mode for a gateway that stores no data, and `GatewayConnected=True` can still mean a healthy forward connection.
+
+For a single edge identity, `publicEndpoint.type: LoadBalancer` without `loadBalancer.perNode` creates one `<cluster>-rpc` Service and derives one address from it. This is the simplest setup when a shared load balancer address routes RPC traffic to your one gateway Pod.
+
+With `loadBalancer.perNode: true` the operator creates `<cluster>-0-rpc`, `<cluster>-1-rpc` and so on. An edge gateway still has one shared config, so those per-Pod addresses are used only when asking the remote cluster to connect back. They are not written into Garage's config.
+
+`bootstrapPeers` also works for one-shot bootstrapping if you already know the node ID. Prefer `adminApiEndpoint`: it doesn't need node IDs up front and survives restarts.
+
 ## Public S3 endpoints
 
 The primary API Service is named after the `GarageCluster`; gateway-only clusters use a gateway API Service. The status endpoint fields are the reliable way to discover rendered addresses:
@@ -111,6 +127,20 @@ To change an edge gateway's metadata source or PVC template:
 4. Scale the gateway back up and verify `GatewayConnected` and `GatewayLayoutDegraded`.
 
 An explicit `metadata.type: EmptyDir` is an ephemeral-identity choice. Use it only when identity churn and subsequent role cleanup are acceptable.
+
+## How the gateway shapes differ
+
+| | Storage tier | Unified gateway | Edge gateway |
+| --- | --- | --- | --- |
+| Workload | One single-replica StatefulSet per `GarageNode` | One single-replica StatefulSet per gateway `GarageNode` | One StatefulSet, `<cluster>-gateway` |
+| `GarageNode` per replica | Yes (`<cluster>-storage-N` in Auto mode) | Yes (`<cluster>-gateway-N`, `gateway: true`) | No |
+| Metadata volume | PVC | PVC (default 1Gi) or explicit `EmptyDir` | PVC (default 1Gi) or explicit `EmptyDir` |
+| Data volume | PVC | `EmptyDir` | `EmptyDir` |
+| Pod names | `<garagenode>-0` | `<cluster>-gateway-N-0` | `<cluster>-gateway-0`, `-1`, ... |
+| Who owns the layout role | The node's own controller | The node's own controller, capacity `null` | The remote storage cluster |
+| Stale roles are removed by | The `GarageNode` finalizer | The `GarageNode` finalizer. The cluster reaper skips roles a live `GarageNode` still claims. | A tombstone cleanup on scale-down |
+
+In all three shapes the node identity lives in the metadata PVC.
 
 ## Management handle instead
 
