@@ -1319,22 +1319,31 @@ func (r *GarageBucketReconciler) reconcileLocalAliases(ctx context.Context, buck
 	desired := make(map[string]garagev1beta1.LocalAliasStatus, len(bucket.Spec.LocalAliases))
 	var authoritativeSnapshot *garage.Bucket
 
-	for _, localAlias := range bucket.Spec.LocalAliases {
+	// A localAliases entry whose GarageKey is missing, not yet created, or on
+	// another cluster must not block the other entries. While one is
+	// unresolved no previously managed alias is removed, because it may belong
+	// to that entry, and the managed-alias reservation is kept whole.
+	var unresolved []string
+	for i, localAlias := range bucket.Spec.LocalAliases {
 		key := &garagev1beta1.GarageKey{}
 		if err := r.Get(ctx, types.NamespacedName{Name: localAlias.KeyRef, Namespace: bucket.Namespace}, key); err != nil {
 			if errors.IsNotFound(err) {
 				log.Info("Key for local alias not found, will retry", "keyRef", localAlias.KeyRef, "alias", localAlias.Alias)
-				return nil, fmt.Errorf("waiting for key %s to be ready before reconciling local aliases", localAlias.KeyRef)
+				unresolved = append(unresolved, fmt.Sprintf("spec.localAliases[%d]: waiting for key %s to be ready", i, localAlias.KeyRef))
+				continue
 			}
-			return nil, fmt.Errorf("failed to get key %s for local alias: %w", localAlias.KeyRef, err)
+			unresolved = append(unresolved, fmt.Sprintf("spec.localAliases[%d]: failed to get key %s: %v", i, localAlias.KeyRef, err))
+			continue
 		}
 
 		if key.Status.AccessKeyID == "" {
 			log.Info("Key for local alias not yet created, will retry", "keyRef", localAlias.KeyRef, "alias", localAlias.Alias)
-			return nil, fmt.Errorf("waiting for key %s to be ready before reconciling local aliases", localAlias.KeyRef)
+			unresolved = append(unresolved, fmt.Sprintf("spec.localAliases[%d]: waiting for key %s to be ready", i, localAlias.KeyRef))
+			continue
 		}
 		if !sameClusterForBucketAndKey(bucket, key) {
-			return nil, fmt.Errorf("local alias key GarageKey %s/%s targets a different GarageCluster", key.Namespace, key.Name)
+			unresolved = append(unresolved, fmt.Sprintf("spec.localAliases[%d]: local alias key GarageKey %s/%s targets a different GarageCluster", i, key.Namespace, key.Name))
+			continue
 		}
 		desired[key.Status.AccessKeyID+"\x00"+localAlias.Alias] = garagev1beta1.LocalAliasStatus{KeyID: key.Status.AccessKeyID, Alias: localAlias.Alias}
 	}
@@ -1383,6 +1392,9 @@ func (r *GarageBucketReconciler) reconcileLocalAliases(ctx context.Context, buck
 	}
 
 	for _, previous := range bucket.Status.ManagedLocalAliases {
+		if len(unresolved) > 0 {
+			break
+		}
 		if _, ok := desired[previous.KeyID+"\x00"+previous.Alias]; ok {
 			continue
 		}
@@ -1413,6 +1425,9 @@ func (r *GarageBucketReconciler) reconcileLocalAliases(ctx context.Context, buck
 		}
 	}
 
+	if len(unresolved) > 0 {
+		return authoritativeSnapshot, fmt.Errorf("local aliases partially reconciled: %s", strings.Join(unresolved, "; "))
+	}
 	if !apiequality.Semantic.DeepEqual(bucket.Status.ManagedLocalAliases, managed) {
 		bucket.Status.ManagedLocalAliases = managed
 		if err := UpdateStatusWithRetry(ctx, r.Client, bucket); err != nil {
