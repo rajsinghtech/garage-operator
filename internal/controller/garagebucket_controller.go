@@ -39,9 +39,13 @@ import (
 	"k8s.io/client-go/tools/record"
 	cosiv1alpha2 "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	garagev1beta1 "github.com/rajsinghtech/garage-operator/api/v1beta1"
@@ -2205,6 +2209,10 @@ func ownerRefExists(obj client.Object, uid types.UID) bool {
 func (r *GarageBucketReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	bldr := ctrl.NewControllerManagedBy(mgr).
 		For(&garagev1beta1.GarageBucket{}).
+		Watches(&garagev1beta1.GarageReferenceGrant{}, handler.EnqueueRequestsFromMapFunc(
+			func(ctx context.Context, obj client.Object) []reconcile.Request {
+				return grantRelatedBuckets(ctx, r.Client, obj)
+			}), builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Named("garagebucket")
 	if r.EnableIngress {
 		bldr = bldr.Owns(&networkingv1.Ingress{})

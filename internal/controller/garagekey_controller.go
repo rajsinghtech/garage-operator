@@ -37,10 +37,12 @@ import (
 	"k8s.io/apimachinery/pkg/util/uuid"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	garagev1beta1 "github.com/rajsinghtech/garage-operator/api/v1beta1"
@@ -2060,6 +2062,10 @@ func (r *GarageKeyReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&garagev1beta1.GarageKey{}).
 		Owns(&corev1.Secret{}).
 		Watches(&garagev1beta1.GarageBucket{}, handler.EnqueueRequestsFromMapFunc(r.keysForBucket)).
+		Watches(&garagev1beta1.GarageReferenceGrant{}, handler.EnqueueRequestsFromMapFunc(
+			func(ctx context.Context, obj client.Object) []reconcile.Request {
+				return grantRelatedKeys(ctx, r.Client, obj)
+			}), builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Named("garagekey").
 		Complete(r)
 }
