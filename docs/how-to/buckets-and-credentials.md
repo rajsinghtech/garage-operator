@@ -346,7 +346,7 @@ namespace**, controller-owned by the bucket (garbage-collected with it).
   [upgrade notes](../operations/upgrades.md#ingress-exposure-is-opt-in-chart-ingressenabled).)
   Raw-manifest installs (`install.yaml`/kustomize) have no chart value: add
   `--enable-ingress` to the manager args, as shown in
-  [Raw manifests: website exposure flags](../getting-started/installation.md#raw-manifests-installyaml-kustomize-website-exposure-flags);
+  [Raw manifests: website exposure flags](../getting-started/installation.md#raw-manifests-installyaml-or-kustomize);
   the Ingress RBAC rule is already in `install.yaml`.
 - **HTTPRoute** works cross-namespace: the route is created in the bucket's
   namespace and its backendRef points at the cluster's web API Service in

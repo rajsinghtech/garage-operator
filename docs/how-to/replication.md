@@ -1,7 +1,7 @@
 # Replicate between clusters
 
 `GarageReplication` copies objects between two **independent** Garage clusters
-through their S3 APIs. It is available from v0.10.0 and is off by default
+through their S3 APIs. It has been available since v0.9.2 and is off by default
 (chart value `replication.enabled`). Use it to:
 
 - **Replicate**: keep a warm copy of production buckets on another cluster.

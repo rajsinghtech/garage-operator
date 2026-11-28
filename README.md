@@ -21,45 +21,33 @@
   <a href="https://deepwiki.com/rajsinghtech/garage-operator"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki"></a>
 </p>
 
-A Kubernetes operator for [Garage](https://garagehq.deuxfleurs.fr/) - distributed, self-hosted object storage with multi-cluster federation.
+A Kubernetes operator for [Garage](https://garagehq.deuxfleurs.fr/), the self-hosted, distributed S3-compatible object store. You describe clusters, buckets and keys as Kubernetes resources, and the operator builds and maintains the Garage cluster behind them.
 
-- **Declarative cluster lifecycle** — StatefulSet, config, and layout managed via CRDs
-- **Unified storage + gateway tiers in one CR** (v1beta2) — combine durable storage pods and persistent-identity S3 gateways in a single `GarageCluster`
-- **Node-local pools** — bind Garage identities to selected Kubernetes Nodes and HostPath disks, including multi-disk layouts
-- **Bucket & key management** — create buckets, quotas, and S3 credentials with kubectl
-- **Multi-cluster federation** — span storage across Kubernetes clusters with automatic node discovery
-- **Persistent-identity gateway pods** — StatefulSet with a small metadata PVC; gateway pods keep the same Garage node identity across restarts and participate in the cluster layout with `capacity: null` (matching upstream `garage layout assign --gateway`)
-- **Scale subresource** — `kubectl scale` and autoscaler support for the Auto-managed default storage group (and v1beta1 edge gateways)
-- **COSI driver** — optional Kubernetes-native object storage provisioning
+- Manages the StatefulSets, config and Garage layout for a cluster from one `GarageCluster` resource.
+- Runs storage pods and gateway pods in the same cluster. Gateways keep a persistent Garage node identity across restarts.
+- Pins Garage nodes to specific Kubernetes Nodes and HostPath disks (node-local pools), including several disks per node.
+- Creates buckets, quotas and S3 credentials with `kubectl`.
+- Joins Garage clusters in different Kubernetes clusters into one federated cluster.
+- Supports `kubectl scale` and autoscalers for the default storage group.
+- Includes an optional COSI driver.
 
-## Custom Resources
+## Custom resources
 
-| CRD | Description |
-|-----|-------------|
-| `GarageCluster` | Deploys and manages a Garage cluster (storage and/or gateway tiers) |
-| `GarageBucket` | Creates buckets with quotas and website hosting |
-| `GarageKey` | Provisions S3 access keys with per-bucket permissions |
-| `GarageNode` | Fine-grained node layout control (zone, capacity, tags) |
-| `GarageAdminToken` | Creates static Admin bootstrap material in a namespace-local Secret |
-| `GarageReferenceGrant` | Grants selected cross-namespace access to clusters, buckets, and keys |
+| Resource | What it does |
+|---|---|
+| `GarageCluster` | Deploys and manages a Garage cluster (storage tier, gateway tier, or both) |
+| `GarageBucket` | Creates a bucket, with quotas, aliases, lifecycle rules and website hosting |
+| `GarageKey` | Creates an S3 access key with per-bucket permissions |
+| `GarageNode` | Controls one node's layout role (zone, capacity, tags) |
+| `GarageAdminToken` | Creates a static admin token in a Secret in its own namespace |
+| `GarageReferenceGrant` | Lets resources in one namespace use clusters, buckets and keys in another |
+| `GarageReplication` | Copies objects between two independent clusters. Off by default (enable it with the chart value `replication.enabled`) |
 
 ## Install
 
-Requires Kubernetes 1.25+, or **1.27+ if you use
-[node-local pools](#node-local-pools-daemonset-backed)**, which
-depend on Pod scheduling gates for their activation fence.
+You need Kubernetes 1.25 or newer (1.27 or newer for [node-local pools](#node-local-pools-daemonset-backed), which rely on Pod scheduling gates), Helm 3.8 or newer, and cert-manager.
 
-The Helm chart enables admission and conversion webhooks by default, so install
-cert-manager first. Disabling webhooks is limited to local development or
-simple v1beta2-only installs that neither use `nodeLocalPools` nor rely on
-admission-protected storage deletion. It removes those safety checks and all
-v1beta1 conversion support; node-local pools and controller-managed persistent
-claims do not support that mode. `EmptyDir` remains fully supported there;
-explicit `existingClaim` volumes can be mounted, but their PVC-backed rollout
-and recovery paths remain fenced until admission is enabled. The
-webhooks also reserve managed PVC finalizer removal to the operator service
-account, preventing namespace users with PVC update rights from reopening a
-same-name claim replacement race before StatefulSet ownership is established.
+The chart turns on the admission and conversion webhooks by default, and they need cert-manager's certificates. Install cert-manager first, then the operator:
 
 ```bash
 helm install garage-operator oci://ghcr.io/rajsinghtech/charts/garage-operator \
@@ -67,16 +55,11 @@ helm install garage-operator oci://ghcr.io/rajsinghtech/charts/garage-operator \
   --create-namespace
 ```
 
-```bash
-helm install garage-operator oci://ghcr.io/rajsinghtech/charts/garage-operator \
-  --namespace garage-operator-system \
-  --create-namespace \
-  --set webhooks.enabled=false
-```
+Setting `--set webhooks.enabled=false` skips cert-manager, but it removes the admission safety checks and v1beta1 conversion. Use it only for local development or simple v1beta2 installs on `EmptyDir`. Node-local pools and operator-managed PVCs don't work without webhooks. See [Installation](docs/getting-started/installation.md) for the details, namespace-scoped installs and raw manifests.
 
 ### Verifying release artifacts
 
-Released container images and Helm charts are signed with [cosign](https://docs.sigstore.dev/) keyless signing (the GitHub Actions OIDC identity — no long-lived keys), and carry SLSA build provenance. The image additionally carries an SPDX SBOM. All three are stored in GHCR as OCI referrers of the artifact digest.
+Release images and Helm charts are signed with [cosign](https://docs.sigstore.dev/) using keyless signing from GitHub Actions, so there are no long-lived keys. They also carry SLSA build provenance, and the image has an SPDX SBOM. All of these are stored in GHCR next to the artifact.
 
 ```bash
 IMAGE=ghcr.io/rajsinghtech/garage-operator:v0.9.4
@@ -91,77 +74,64 @@ gh attestation verify "oci://$IMAGE" --repo rajsinghtech/garage-operator
 cosign download attestation "$IMAGE" --predicate-type https://spdx.dev/Document/v2.3
 ```
 
-The Helm chart is signed the same way (`--certificate-identity-regexp` ending in `helm\.yml@refs/`), and `dist/install.yaml` attached to each GitHub release has a provenance attestation verifiable with `gh attestation verify install.yaml --repo rajsinghtech/garage-operator`.
+The chart is signed the same way, with a certificate identity ending in `helm\.yml@refs/`. The `install.yaml` attached to each release has a provenance attestation too: `gh attestation verify install.yaml --repo rajsinghtech/garage-operator`.
 
-Under a policy controller, pin by digest and require the signature — e.g. Kyverno `verifyImages` with `keyless.issuer: https://token.actions.githubusercontent.com` and the subject regexp above.
+If you use a policy controller, pin images by digest and require the signature. With Kyverno, that means `verifyImages` with `keyless.issuer: https://token.actions.githubusercontent.com` and the subject regexp above. [Installation](docs/getting-started/installation.md#verify-release-artifacts) also covers verifying the chart by digest.
 
-## Garage Version Compatibility
+## Garage version compatibility
 
-The Garage version is yours to choose — `GarageCluster.spec.image`, `GarageNode.spec.image`, or the chart-wide `defaultGarageImage`. The chart's `appVersion` tracks the *operator*, not Garage.
+You choose the Garage version with `GarageCluster.spec.image`, `GarageNode.spec.image` or the chart's `defaultGarageImage`. The chart's `appVersion` is the operator's version, not Garage's.
 
-| Operator | Garage minimum | Garage tested in CI | Notes |
-|---|---|---|---|
-| 0.9.x | **v2.0.0** | v2.6.0 (default, Ginkgo and topology suites), v2.4.1 (upgrade lane, Admin API contract), v2.0.0 (floor lane, Admin API contract); nightly `main-v2` canary | Admin API v2; FullyReplicated opt-in; node-local out-of-service; node-local pools require Kubernetes 1.27+ |
-| 0.8.x | **v2.0.0** | v2.4.1 (default, all suites), v2.0.0 (floor lane); nightly `main-v2` canary | Admin API v2; node-local pools require Kubernetes 1.27+ |
-| 0.7.x | **v2.0.0** | v2.4.0, v2.2.0 | Admin API v2; node-local pools require Kubernetes 1.27+ |
-| 0.6.x | **v2.0.0** | v2.3.0, v2.2.0 | Admin API v2 only |
+**Garage v2.0.0 or newer is required.** The operator talks only to the `/v2` admin API, which first shipped in v2.0.0. Against Garage 0.x or 1.x every admin call returns 404 and no cluster reconciles. Garage v3 is not supported yet either.
 
-`dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013` is the built-in default when `spec.image` is unset, so default deployments run the multi-platform image index that the Ginkgo suite and the topology suites (multi-cluster, external gateway, IPv6, single-cluster) are pinned to. Two further lanes back the "v2.x range" claim: a floor lane runs the core bucket and key path on the pinned Garage v2.0.0 index (the oldest supported release; v2.0.0 is the only v2.0.x release), and a nightly canary runs the same path on a build of Garage's `main-v2` branch (`.github/workflows/garage-canary.yml`). One lane enables Garage's native `kubernetes_discovery` with namespaced RBAC. Any other Garage image, including every other release, is compatible by contract (the Admin API v2) but not individually tested; see the [compatibility matrix](docs/reference/compatibility.md).
+When `spec.image` is unset, the operator uses `dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013`. That is the version most of CI runs against. CI also runs the core bucket and key path on v2.4.1 and v2.0.0, and nightly on Garage's `main-v2` branch. Other v2 releases should work, because the admin API is the same, but they aren't tested one by one. The [compatibility matrix](docs/reference/compatibility.md) has the full list, including Garage releases with known problems.
 
-**Garage 0.x and 1.x are not supported.** The operator drives buckets, keys, layout, and repair exclusively through the `/v2/...` admin API, which first shipped in Garage v2.0.0. Against an older node every admin call 404s and no cluster will reconcile.
+A few fields need a newer Garage than v2.0.0:
 
-Some fields need a newer Garage than the v2.0.0 floor:
-
-| Field | Requires | Behavior on older Garage |
+| Field | Needs | On older Garage |
 |---|---|---|
-| `GarageBucket.spec.lifecycle` | v2.3.0 | Older nodes accept the write and drop the field. The operator reads the rules back and sets `LifecycleConfigured=False` naming this requirement, rather than reporting a success that never took effect. The bucket itself still reconciles. |
-| `GarageCluster.spec.database.engine: fjall` | v2.1.0 | Garage v2.0.x refuses to start: `db_engine` is a known key and `fjall` is not a valid value there (`Invalid DB engine`) |
-| `GarageCluster.spec.database.fjallBlockCacheSize` | v2.1.0 | Silently ignored |
-| `GarageCluster.spec.blocks.maxConcurrentReads` | v2.1.0 | Silently ignored |
-| `GarageCluster.spec.blocks.maxConcurrentWritesPerRequest` | v2.2.0 | Silently ignored |
+| `GarageBucket.spec.lifecycle` | v2.3.0 | Garage accepts the write and drops the field. The operator reads the rules back and sets `LifecycleConfigured=False`. The bucket still reconciles. |
+| `GarageCluster.spec.database.engine: fjall` | v2.1.0 | Garage v2.0.x refuses to start (`Invalid DB engine`). |
+| `GarageCluster.spec.database.fjallBlockCacheSize` | v2.1.0 | Ignored. |
+| `GarageCluster.spec.blocks.maxConcurrentReads` | v2.1.0 | Ignored. |
+| `GarageCluster.spec.blocks.maxConcurrentWritesPerRequest` | v2.2.0 | Ignored. |
 
-Garage's TOML parser ignores unknown keys, so setting a too-new config field degrades to a no-op rather than a crashloop. The operator only emits these keys when you set the corresponding field.
+Garage ignores config keys it doesn't know, so a field that's too new is a no-op, not a crashloop. The operator only writes a key when you set the matching field.
 
-The Garage version each cluster is actually running is reported back on the CR:
+To see which Garage version a cluster is running:
 
 ```bash
 kubectl get garagecluster garage -o jsonpath='{.status.buildInfo.version}'
 ```
 
-## API Versions
+## API versions
 
-`GarageCluster` is served under two API versions; all other CRDs are `v1beta1`.
+`GarageCluster` is served as two versions. Every other resource is `v1beta1`.
 
-| Version | Status | Schema |
+| Version | Status | Shape |
 |---|---|---|
-| `garage.rajsingh.info/v1beta2` | **Current** (storage version, recommended) | Tier-based: `spec.storage` and/or `spec.gateway` |
-| `garage.rajsingh.info/v1beta1` | Deprecated, still served | Legacy flat schema: `spec.replicas`, `spec.gateway: bool` |
+| `garage.rajsingh.info/v1beta2` | Current, and the storage version | Tiers: `spec.storage` and/or `spec.gateway` |
+| `garage.rajsingh.info/v1beta1` | Deprecated, still served | Flat: `spec.replicas`, `spec.gateway: bool` |
 
-A conversion webhook handles reads and writes in both directions, so existing v1beta1 manifests continue to work unchanged. The controller operates on v1beta2 internally. New clusters should be written as v1beta2.
+A conversion webhook translates in both directions, so existing v1beta1 manifests keep working. Write new clusters as v1beta2.
 
-`kubectl scale` is supported for an Auto-managed default storage group on both
-versions: the scale subresource targets `.spec.storage.replicas` on v1beta2 and
-`.spec.replicas` on v1beta1. A gateway-only v1beta1 view retains its historical
-gateway Scale behavior when clients explicitly target the v1beta1 resource;
-the preferred v1beta2 endpoint and Manual shapes do not expose a controllable
-scalable group. A v1beta2
-CR that declares **both** `storage` and `gateway` has no faithful v1beta1 form;
-the conversion webhook returns only the storage tier when read as v1beta1 and
-marks the v1beta2-only gateway payload. `spec.storage.nodeLocalPools` is also
-v1beta2-only. A reserved conversion payload preserves it through a v1beta1
-read/write round trip, but v1beta1 clients cannot edit it. Tools that manage
-either unified tiers or node-local pools must use v1beta2.
+The v1beta1 view of a cluster is lossy in two cases, so use v1beta2 for these:
 
-## Quick Start
+- A cluster with both `storage` and `gateway` has no v1beta1 equivalent. Read as v1beta1, it shows only the storage tier.
+- `spec.storage.nodeLocalPools` exists only in v1beta2. A v1beta1 read and write round trip preserves it, but v1beta1 clients can't edit it.
 
-First, create an admin token secret for the operator to manage Garage resources:
+`kubectl scale` works on a cluster with an Auto-managed default storage group. It changes `.spec.storage.replicas` on v1beta2 and `.spec.replicas` on v1beta1. Manual shapes and gateway-only v1beta2 clusters have no scalable group. [API versions](docs/concepts/api-versions.md) has the details and the planned deprecations.
+
+## Quick start
+
+Create the admin token that the operator uses to talk to Garage:
 
 ```bash
 kubectl create secret generic garage-admin-token \
   --from-literal=admin-token=$(openssl rand -hex 32)
 ```
 
-Create a unified 3-storage / 2-gateway Garage cluster ([full example](config/samples/garage_v1beta2_garagecluster.yaml)):
+Create a cluster with 3 storage pods and 2 gateway pods ([full example](config/samples/garage_v1beta2_garagecluster.yaml)):
 
 ```yaml
 apiVersion: garage.rajsingh.info/v1beta2
@@ -190,15 +160,13 @@ spec:
       key: admin-token
 ```
 
-`spec.gateway` is optional — omit it for a storage-only cluster. Existing `v1beta1` manifests (`spec.replicas`, `spec.gateway: bool`) are still accepted; the conversion webhook rewrites them to the tier-based shape on read.
-
-Wait for the cluster to be ready:
+Leave out `spec.gateway` for a storage-only cluster. Wait for it to become ready:
 
 ```bash
 kubectl wait --for=condition=Ready garagecluster/garage --timeout=300s
 ```
 
-Create a bucket:
+Create a bucket and a key with read and write access to it:
 
 ```yaml
 apiVersion: garage.rajsingh.info/v1beta1
@@ -210,11 +178,7 @@ spec:
     name: garage
   quotas:
     maxSize: 10Gi
-```
-
-Create access credentials:
-
-```yaml
+---
 apiVersion: garage.rajsingh.info/v1beta1
 kind: GarageKey
 metadata:
@@ -229,90 +193,15 @@ spec:
       write: true
 ```
 
-Or grant access to **all buckets** in the cluster — useful for admin tools, monitoring, or [mountpoint-s3](https://github.com/awslabs/mountpoint-s3) workloads that span multiple buckets:
-
-```yaml
-apiVersion: garage.rajsingh.info/v1beta1
-kind: GarageKey
-metadata:
-  name: admin-key
-spec:
-  clusterRef:
-    name: garage
-  allBuckets:
-    read: true
-    write: true
-    owner: true
-```
-
-Per-bucket overrides layer on top of `allBuckets`, so you can combine cluster-wide read with owner on a specific bucket:
-
-```yaml
-  allBuckets:
-    read: true
-  bucketPermissions:
-    - bucketRef:
-        name: metrics-bucket
-      owner: true
-```
-
-Import existing credentials from an inline spec or a Kubernetes secret:
-
-```yaml
-apiVersion: garage.rajsingh.info/v1beta1
-kind: GarageKey
-metadata:
-  name: imported-key
-spec:
-  clusterRef:
-    name: garage
-  importKey:
-    # Garage v2.3+: 8+ chars of [A-Za-z0-9-_.] and a 16+ char graphic-ASCII secret.
-    # Garage v2.0-v2.2: "GK" + 24 hex characters and a 64-character hex secret.
-    accessKeyId: "GK0123456789abcdef01234567"
-    secretAccessKey: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-```
-
-Or reference an existing secret — use `accessKeyIdKey`/`secretAccessKeyKey` to specify which keys to read from the source secret (defaults to `access-key-id`/`secret-access-key`):
-
-```yaml
-  importKey:
-    secretRef:
-      name: my-existing-creds
-    accessKeyIdKey: AWS_ACCESS_KEY_ID
-    secretAccessKeyKey: AWS_SECRET_ACCESS_KEY
-```
-
-### Secret Template
-
-By default the generated secret includes `access-key-id`, `secret-access-key`, `endpoint`, `host`, `scheme`, and `region`. Use `secretTemplate` to customize what gets included and how keys are named:
-
-```yaml
-secretTemplate:
-  accessKeyIdKey: AWS_ACCESS_KEY_ID
-  secretAccessKeyKey: AWS_SECRET_ACCESS_KEY
-  endpointKey: AWS_ENDPOINT_URL_S3
-  regionKey: AWS_REGION
-  includeEndpoint: false   # omit endpoint/host/scheme
-  includeRegion: false     # omit region
-  includeCredentialsFile: true
-  credentialsFileKey: credentials
-  credentialsFileProfile: default
-```
-
-This is useful when mounting the secret directly as environment variables with `envFrom` — only the keys your app expects will be present.
-When `includeCredentialsFile` is enabled, the selected key contains an AWS
-shared credentials file using `credentialsFileProfile` (default `default`).
-The file contains only `aws_access_key_id` and `aws_secret_access_key`; region
-and endpoint remain in their separate Secret keys.
-
-Get S3 credentials:
+The operator writes the credentials to a Secret named after the key:
 
 ```bash
 kubectl get secret my-key -o jsonpath='{.data.access-key-id}' | base64 -d && echo
 kubectl get secret my-key -o jsonpath='{.data.secret-access-key}' | base64 -d && echo
 kubectl get secret my-key -o jsonpath='{.data.endpoint}' | base64 -d && echo
 ```
+
+The Secret holds `access-key-id`, `secret-access-key`, `endpoint`, `host`, `scheme` and `region`. To rename those keys, leave some out, or add an AWS credentials file, see [Buckets and credentials](docs/how-to/buckets-and-credentials.md#generate-a-secret). That page also covers `allBuckets` (access to every bucket in the cluster) and importing existing keys.
 
 ## Gateway Tier
 
