@@ -75,7 +75,17 @@ kubectl get garagecluster garage -n storage \
   -o jsonpath='{.status.factorMigration}{"\n"}'
 ```
 
-Abort with `garage.rajsingh.info/purge-cluster-layout-abort=true` only when necessary. An abort restores workloads but cannot undo a purge already written to disk.
+The `factor=N` in the annotation must equal `spec.replication.factor` in the same update. A factor-only edit is rejected. The state machine runs `Validating`, `ScalingDown`, `Purging`, `Verifying`, `RebuildingLayout`, `Converging`, then `Completed`.
+
+The operator refuses to start when:
+
+- the cluster isn't in Auto mode, or `spec.remoteClusters` is set;
+- there are fewer than N storage nodes;
+- any storage node has per-node config overrides (multi-disk `dataPaths`, fsync, network, `publicEndpoint`, logging). Its `<node>-config` can't be refreshed while the node is suspended, so the node would come back at the old factor and leave the cluster with mixed factors. Remove the overrides or change the factor by hand.
+
+With `consistencyMode: dangerous`, or with pending gateway tombstones, add `,force` to the annotation (for example `factor=3,force`).
+
+A failed or aborted migration cleans up after itself. It removes the purge init container, scales each storage StatefulSet back to 1 and lifts the per-node suspension, so the tier isn't left at zero. Abort with `garage.rajsingh.info/purge-cluster-layout-abort=true` only when you have to. An abort restores the workloads but can't undo a purge already written to disk. If some nodes purged before the abort, rerun the migration or repair the layout by hand.
 
 ## Trigger a repair or scrub
 

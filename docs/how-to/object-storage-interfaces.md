@@ -6,9 +6,19 @@ The operator supports native S3 clients directly through `GarageKey` Secrets. CS
 
 [k8s-csi-s3](https://github.com/yandex-cloud/k8s-csi-s3) mounts an S3 bucket through FUSE. It is useful for filesystem-oriented workloads, but it is not a block-storage replacement: expect higher latency, no true random writes, and no `fsync` semantics.
 
-Create a bucket and key with the data keys expected by the CSI driver:
+Create a bucket, and a key whose Secret uses the key names the CSI driver expects:
 
 ```yaml
+apiVersion: garage.rajsingh.info/v1beta1
+kind: GarageBucket
+metadata:
+  name: csi-s3
+  namespace: storage
+spec:
+  clusterRef:
+    name: garage
+  globalAlias: csi-s3
+---
 apiVersion: garage.rajsingh.info/v1beta1
 kind: GarageKey
 metadata:

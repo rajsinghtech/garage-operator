@@ -626,7 +626,27 @@ namespace of current referencing resources. It is safe to remove a grant only
 after this list is empty and dependent resources no longer need the reference.
 Conditions report whether the grant is in use. Removing a grant makes future
 reconciliation fail closed; it does not itself revoke already-issued Garage
-permissions.
+permissions. If you need Garage to revoke access, first remove the permission from the dependent `GarageKey` or `GarageBucket` (or delete it and let its finalizer finish), then delete the grant.
+
+### Multi-tenant example
+
+The platform team owns a `storage-admin` namespace and tenants have their own:
+
+```text
+storage-admin/
+  GarageCluster: main-cluster
+  GarageReferenceGrant: allow-team-a   (from team-a GarageKey and GarageBucket)
+  GarageReferenceGrant: allow-team-b   (from team-b GarageKey)
+
+team-a/
+  GarageBucket: team-a-bucket   (clusterRef.namespace: storage-admin)
+  GarageKey: team-a-key         (clusterRef.namespace: storage-admin)
+
+team-b/
+  GarageKey: team-b-key         (clusterRef.namespace: storage-admin)
+```
+
+The Secret a `GarageKey` or `GarageAdminToken` generates is always written to the resource's own namespace. To use it elsewhere, copy it with a tool like [External Secrets](https://external-secrets.io/) or [Reflector](https://github.com/emberstack/kubernetes-reflector).
 
 ## GarageReplication
 
