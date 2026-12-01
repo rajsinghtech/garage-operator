@@ -30,6 +30,7 @@ import (
 
 	garagev1beta1 "github.com/rajsinghtech/garage-operator/api/v1beta1"
 	garagev1beta2 "github.com/rajsinghtech/garage-operator/api/v1beta2"
+	"github.com/rajsinghtech/garage-operator/internal/garage"
 )
 
 const (
@@ -131,8 +132,20 @@ func (r *GarageClusterReconciler) requireNodeLocalPoolActivationHeadroom(
 		if bootstrap {
 			return nil
 		}
-		return fmt.Errorf("%w: cannot read the shared Garage layout before activating %s/%s: %v",
-			errNodeLocalPoolGarageRoleLimit, poolName, kubernetesNodeName, err)
+		// A federated site that has not started its first Garage process has no
+		// local Admin API, but the layout it would join already exists: every
+		// configured remote site serves the same committed layout. Decide the
+		// shared role headroom from that layout instead of refusing forever.
+		remoteLayout, remoteErr := r.federatedNodeLocalPoolBootstrapLayout(ctx, cluster)
+		if remoteErr != nil {
+			return fmt.Errorf("%w: cannot read the shared Garage layout before activating %s/%s: %v; %v",
+				errNodeLocalPoolGarageRoleLimit, poolName, kubernetesNodeName, err, remoteErr)
+		}
+		if remoteLayout == nil {
+			return fmt.Errorf("%w: cannot read the shared Garage layout before activating %s/%s: %v",
+				errNodeLocalPoolGarageRoleLimit, poolName, kubernetesNodeName, err)
+		}
+		layout = remoteLayout
 	}
 	// Staged additions consume headroom immediately, while staged removals do
 	// not restore it until they are committed. This is deliberately the
@@ -196,9 +209,23 @@ func (r *GarageClusterReconciler) nodeLocalPoolBootstrapMayInferHeadroom(
 		len(cluster.Spec.RemoteClusters) > 0 || cluster.Spec.ConnectTo != nil {
 		return false, nil
 	}
+	hasNodes, err := r.nodeLocalPoolClusterHasGarageNodes(ctx, cluster)
+	if err != nil {
+		return false, fmt.Errorf("listing GarageNodes before node-local bootstrap headroom inference: %w", err)
+	}
+	return !hasNodes, nil
+}
+
+// nodeLocalPoolClusterHasGarageNodes reports whether any GarageNode in the
+// cluster's namespace references it. No GarageNode means no local Garage process
+// has ever been materialized for this GarageCluster: it is still bootstrapping.
+func (r *GarageClusterReconciler) nodeLocalPoolClusterHasGarageNodes(
+	ctx context.Context,
+	cluster *garagev1beta2.GarageCluster,
+) (bool, error) {
 	nodes := &garagev1beta1.GarageNodeList{}
 	if err := r.nodeLocalPoolReader().List(ctx, nodes, client.InNamespace(cluster.Namespace)); err != nil {
-		return false, fmt.Errorf("listing GarageNodes before node-local bootstrap headroom inference: %w", err)
+		return false, err
 	}
 	for i := range nodes.Items {
 		node := &nodes.Items[i]
@@ -207,10 +234,49 @@ func (r *GarageClusterReconciler) nodeLocalPoolBootstrapMayInferHeadroom(
 			namespace = node.Namespace
 		}
 		if namespace == cluster.Namespace && node.Spec.ClusterRef.Name == cluster.Name {
-			return false, nil
+			return true, nil
 		}
 	}
-	return true, nil
+	return false, nil
+}
+
+// federatedNodeLocalPoolBootstrapLayout reads the committed shared Garage
+// layout from a configured remote site for a federated, node-local-pool-only
+// GarageCluster that has not materialized any local Garage process yet.
+//
+// It covers exactly the state nodeLocalPoolBootstrapMayInferHeadroom covers for
+// a standalone cluster (no default-group replicas, no connectTo, no GarageNode),
+// except that spec.remoteClusters is set. Such a site cannot infer an empty
+// layout: it is joining one that may already hold many roles, so the headroom
+// decision needs the real layout, and the remote sites are the only processes
+// that can serve it before the first local process exists.
+//
+// It returns (nil, nil) when the cluster is not in that state, so callers keep
+// their original fail-closed behavior, and an error when the state applies but
+// no remote served a layout.
+func (r *GarageClusterReconciler) federatedNodeLocalPoolBootstrapLayout(
+	ctx context.Context,
+	cluster *garagev1beta2.GarageCluster,
+) (*garage.ClusterLayout, error) {
+	if cluster == nil || cluster.Spec.Storage == nil || cluster.Spec.Storage.Replicas != 0 ||
+		len(cluster.Spec.RemoteClusters) == 0 || cluster.Spec.ConnectTo != nil {
+		return nil, nil
+	}
+	hasNodes, err := r.nodeLocalPoolClusterHasGarageNodes(ctx, cluster)
+	if err != nil {
+		return nil, fmt.Errorf("listing GarageNodes before federated node-local bootstrap: %w", err)
+	}
+	if hasNodes {
+		return nil, nil
+	}
+	layout, _, err := readFederatedRemoteLayout(ctx, r.Client, cluster)
+	if err != nil {
+		return nil, err
+	}
+	if layout == nil {
+		return nil, fmt.Errorf("no remote cluster with an Admin API endpoint is configured to serve the shared Garage layout")
+	}
+	return layout, nil
 }
 
 func (r *GarageClusterReconciler) clustersForKubernetesNode(

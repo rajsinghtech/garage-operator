@@ -3272,6 +3272,12 @@ func (r *GarageNodeReconciler) reconcileNode(
 			}
 		}
 
+		// A federated site still at layout version 0 joins the remote site's
+		// committed layout instead of committing a conflicting version 1.
+		if err := awaitFederatedSharedLayout(ctx, r.Client, cluster, layout); err != nil {
+			return err
+		}
+
 		updatesToStage := []garage.NodeRoleChange{desiredRole}
 		var intended []garage.NodeRoleChange
 		if gatewayReplacement {

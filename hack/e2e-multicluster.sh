@@ -2837,6 +2837,234 @@ test_single_replica_federation() {
     return 0
 }
 
+# A brand-new site whose only storage is a node-local pool joins a federation
+# that already has a committed layout. The new site has no Garage process yet,
+# so nothing local can answer the Admin API: the pool member's activation must
+# be decided from the shared layout that a remote site serves. Regression for
+# a deadlock where activation only read the (nonexistent) local Admin API.
+test_node_local_pool_site_joins_federation() {
+    log_info "=== Fresh Node-Local-Pool Site Joins Federation ==="
+
+    if ! teardown_whole_federated_store; then
+        test_fail "Fresh pool site: previous federated store did not finish serialized teardown"
+        return 1
+    fi
+
+    # Site A: an established standalone site with a committed layout.
+    use_cluster "$CLUSTER1_NAME"
+    create_garage_cluster "$CLUSTER1_NAME" "garage" "zone-a" "$RPC_SECRET" "" 2 2 "" "$SHARED_ADMIN_TOKEN"
+    if ! wait_for_pods_ready "garage.rajsingh.info/cluster=garage" 2 "$TIMEOUT"; then
+        test_fail "Fresh pool site: site A pods did not start"
+        return 1
+    fi
+    if ! wait_for_local_cluster_bootstrap garage 2 "$TIMEOUT"; then
+        test_fail "Fresh pool site: site A did not commit its own layout"
+        return 1
+    fi
+    local a_pod_ip
+    a_pod_ip=$(pod_ip_for_selector "$NAMESPACE" "garage.rajsingh.info/cluster=garage" "kind-$CLUSTER1_NAME" || true)
+    if [[ ! "$a_pod_ip" =~ ^10\.244\. ]]; then
+        test_fail "Fresh pool site: site A pod IP is not on its kind pod network ($a_pod_ip)"
+        return 1
+    fi
+
+    # Site B: freshly prepared HostPaths and markers on its only Node, then a
+    # GarageCluster whose only storage is one node-local pool. It is
+    # federated from the start: there is never a standalone site-B layout.
+    # The HostPath outlives a GarageCluster, so wipe it first: a rerun must not
+    # bring back an earlier run's node identity or layout history. The
+    # teardown above has already removed every Garage pod that mounted it.
+    local b_node="${CLUSTER2_NAME}-control-plane"
+    local pool_root="/var/lib/garage-e2e-fresh-site"
+    local leftover_pool_pods
+    leftover_pool_pods=$(kubectl --context "kind-$CLUSTER2_NAME" get pods -n "$NAMESPACE" \
+        -l garage.rajsingh.info/node-local-pool=fresh -o name 2>/dev/null || true)
+    if [ -n "$leftover_pool_pods" ]; then
+        test_fail "Fresh pool site: a previous pool Pod still mounts $pool_root; refusing to wipe it"
+        return 1
+    fi
+    if ! docker exec "$b_node" sh -ec "rm -rf $pool_root && install -d $pool_root/metadata $pool_root/data && touch $pool_root/metadata/.garage-volume-id $pool_root/data/.garage-volume-id"; then
+        test_fail "Fresh pool site: could not prepare site B HostPaths"
+        return 1
+    fi
+    use_cluster "$CLUSTER2_NAME"
+    kubectl label namespace "$NAMESPACE" pod-security.kubernetes.io/enforce=privileged --overwrite >/dev/null
+    kubectl create secret generic garage-rpc-secret -n "$NAMESPACE" \
+        --from-literal=rpc-secret="$RPC_SECRET" 2>/dev/null || true
+    kubectl create secret generic garage-admin-token -n "$NAMESPACE" \
+        --from-literal=admin-token="$SHARED_ADMIN_TOKEN" 2>/dev/null || true
+    cat <<EOF | kubectl_apply_with_retries
+apiVersion: garage.rajsingh.info/v1beta2
+kind: GarageCluster
+metadata:
+  name: garage
+  namespace: $NAMESPACE
+spec:
+  zone: zone-b
+  image: "dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013"
+  replication:
+    factor: 2
+    consistencyMode: consistent
+  storage:
+    layoutPolicy: Manual
+    replicas: 0
+    nodeLocalPools:
+      - name: fresh
+        capacity: 1Gi
+        metadata:
+          hostPath: $pool_root/metadata
+          hostPathType: Directory
+        data:
+          hostPath: $pool_root/data
+          hostPathType: Directory
+        selector:
+          matchLabels:
+            kubernetes.io/hostname: $b_node
+  network:
+    rpcBindPort: 3901
+    rpcSecretRef:
+      name: garage-rpc-secret
+      key: rpc-secret
+  remoteClusters:
+    - name: cluster1
+      zone: zone-a
+      connection:
+        adminApiEndpoint: "http://${a_pod_ip}:3903"
+        adminTokenSecretRef:
+          name: garage-admin-token
+          key: admin-token
+  admin:
+    bindPort: 3903
+    adminTokenSecretRef:
+      name: garage-admin-token
+      key: admin-token
+  s3Api:
+    bindPort: 3900
+    region: garage
+EOF
+
+    # 1. The pool member must start even though no local Garage process exists.
+    log_test "Testing that the fresh site's pool member starts a Garage process..."
+    local b_pod_ip=""
+    local start_deadline=$((SECONDS + TIMEOUT))
+    while [ "$SECONDS" -lt "$start_deadline" ]; do
+        b_pod_ip=$(kubectl --context "kind-$CLUSTER2_NAME" get pods -n "$NAMESPACE" \
+            -l garage.rajsingh.info/node-local-pool=fresh -o json 2>/dev/null |
+            jq -r '[.items[] | select(.status.phase == "Running" and .status.podIP != null) | .status.podIP] | first // empty')
+        [ -n "$b_pod_ip" ] && break
+        sleep 5
+    done
+    if [ -z "$b_pod_ip" ]; then
+        local pools_msg
+        pools_msg=$(kubectl --context "kind-$CLUSTER2_NAME" get garagecluster garage -n "$NAMESPACE" -o json 2>/dev/null |
+            jq -r '.status.conditions[]? | select(.type == "NodeLocalPoolsReady") | "\(.reason): \(.message)"')
+        test_fail "Fresh pool site: pool member never started (NodeLocalPoolsReady ${pools_msg:-missing})"
+        return 1
+    fi
+    test_pass "Fresh pool site: pool member started at $b_pod_ip without a pre-existing local Garage process"
+
+    # Site A learns about site B the way an operator would configure it.
+    patch_garage_with_remote_clusters "$CLUSTER1_NAME" "garage" "cluster2" "zone-b" "http://${b_pod_ip}:3903"
+
+    # 2. The shared layout committed on site A must give site B's pool member
+    #    a positive-capacity role in zone-b.
+    log_test "Testing that site A's committed layout holds site B's pool role..."
+    use_cluster "$CLUSTER1_NAME"
+    if ! start_port_forward svc/garage 3903 "$NAMESPACE" 30; then
+        test_fail "Fresh pool site: site A Admin API port-forward did not start"
+        return 1
+    fi
+    local pf_pid=$PORT_FORWARD_PID pf_port=$PORT_FORWARD_PORT pf_log=$PORT_FORWARD_LOG
+    if ! wait_for_port_forward "$pf_pid" "http://127.0.0.1:$pf_port/health" 30 "$pf_log"; then
+        stop_port_forward "$pf_pid" "$pf_log"
+        test_fail "Fresh pool site: site A Admin API port-forward did not become ready"
+        return 1
+    fi
+    local layout_info="" zone_b_roles=0 zones=0
+    local layout_deadline=$((SECONDS + TIMEOUT))
+    while [ "$SECONDS" -lt "$layout_deadline" ]; do
+        layout_info=$(curl --fail --silent -H "Authorization: Bearer ${SHARED_ADMIN_TOKEN}" \
+            "http://127.0.0.1:$pf_port/v2/GetClusterLayout" 2>/dev/null || true)
+        zone_b_roles=$(jq -r '[.roles[]? | select(.zone == "zone-b" and (.capacity // 0) > 0)] | length' <<<"$layout_info" 2>/dev/null || echo 0)
+        zones=$(jq -r '[.roles[]? | select((.capacity // 0) > 0) | .zone] | unique | length' <<<"$layout_info" 2>/dev/null || echo 0)
+        if [ "${zone_b_roles:-0}" -ge 1 ] && [ "${zones:-0}" -ge 2 ]; then
+            break
+        fi
+        sleep 5
+    done
+    stop_port_forward "$pf_pid" "$pf_log"
+    if [ "${zone_b_roles:-0}" -ge 1 ] && [ "${zones:-0}" -ge 2 ]; then
+        test_pass "Fresh pool site: committed layout v$(jq -r .version <<<"$layout_info") has $zone_b_roles zone-b storage role(s) across $zones zones"
+    else
+        test_fail "Fresh pool site: zone-b pool role never committed (zone-b roles: ${zone_b_roles:-0}, zones: ${zones:-0})"
+        return 1
+    fi
+
+    # 3. Both sites converge on one store: site B sees all three storage nodes.
+    log_test "Testing that both sites see every storage node..."
+    local b_connected=0 a_connected=0
+    local peer_deadline=$((SECONDS + TIMEOUT))
+    while [ "$SECONDS" -lt "$peer_deadline" ]; do
+        a_connected=$(kubectl --context "kind-$CLUSTER1_NAME" get garagecluster garage -n "$NAMESPACE" \
+            -o jsonpath='{.status.health.connectedNodes}' 2>/dev/null || echo 0)
+        b_connected=$(kubectl --context "kind-$CLUSTER2_NAME" get garagecluster garage -n "$NAMESPACE" \
+            -o jsonpath='{.status.health.connectedNodes}' 2>/dev/null || echo 0)
+        if [[ "${a_connected:-0}" =~ ^[0-9]+$ ]] && [[ "${b_connected:-0}" =~ ^[0-9]+$ ]] &&
+            [ "${a_connected:-0}" -ge 3 ] && [ "${b_connected:-0}" -ge 3 ]; then
+            break
+        fi
+        sleep 5
+    done
+    if [ "${a_connected:-0}" -ge 3 ] 2>/dev/null && [ "${b_connected:-0}" -ge 3 ] 2>/dev/null; then
+        test_pass "Fresh pool site: both sites see all storage nodes (A: $a_connected, B: $b_connected)"
+    else
+        test_fail "Fresh pool site: sites did not converge (A connected: ${a_connected:-?}, B connected: ${b_connected:-?})"
+        return 1
+    fi
+
+    # 4. One layout history: equal committed versions on both sites and no
+    #    Garage process ever saw two compositions for the same version (a
+    #    fresh site must never commit a layout of its own before it has
+    #    received the shared one).
+    log_test "Testing that both sites share one layout history..."
+    local a_version="" b_version="" inconsistent=""
+    local version_deadline=$((SECONDS + TIMEOUT))
+    while [ "$SECONDS" -lt "$version_deadline" ]; do
+        a_version=$(kubectl --context "kind-$CLUSTER1_NAME" get garagecluster garage -n "$NAMESPACE" \
+            -o jsonpath='{.status.layoutVersion}' 2>/dev/null || true)
+        b_version=$(kubectl --context "kind-$CLUSTER2_NAME" get garagecluster garage -n "$NAMESPACE" \
+            -o jsonpath='{.status.layoutVersion}' 2>/dev/null || true)
+        if [[ "$a_version" =~ ^[0-9]+$ ]] && [ "$a_version" = "$b_version" ]; then
+            break
+        fi
+        sleep 5
+    done
+    # Capture first, then count: `kubectl logs | grep -q` under pipefail
+    # reports a match as failure once grep closes the pipe (SIGPIPE).
+    local ctx garage_logs inconsistent_count
+    for ctx in "kind-$CLUSTER1_NAME" "kind-$CLUSTER2_NAME"; do
+        garage_logs=$(kubectl --context "$ctx" logs -n "$NAMESPACE" -l garage.rajsingh.info/cluster=garage \
+            --all-containers --tail=-1 --prefix --max-log-requests=10 2>/dev/null || true)
+        inconsistent_count=$(grep -c "Inconsistent layout histories" <<<"$garage_logs" || true)
+        if [ "${inconsistent_count:-0}" -gt 0 ]; then
+            inconsistent="$inconsistent $ctx(${inconsistent_count})"
+        fi
+    done
+    if [ -n "$inconsistent" ]; then
+        test_fail "Fresh pool site: Garage reported inconsistent layout histories on:$inconsistent"
+        return 1
+    fi
+    if [[ "$a_version" =~ ^[0-9]+$ ]] && [ "$a_version" = "$b_version" ]; then
+        test_pass "Fresh pool site: both sites committed layout v$a_version with one consistent history"
+    else
+        test_fail "Fresh pool site: layout versions diverged (A: ${a_version:-?}, B: ${b_version:-?})"
+        return 1
+    fi
+
+    log_info "Fresh node-local-pool site join test completed successfully"
+    return 0
+}
+
 # ============================================================================
 # Main
 # ============================================================================
@@ -3104,6 +3332,10 @@ main() {
     echo ""
     log_info "--- Single-Replica Federation Test (Regression) ---"
     run_e2e_test test_single_replica_federation
+
+    echo ""
+    log_info "--- Fresh Node-Local-Pool Site Joins Federation (Regression) ---"
+    run_e2e_test test_node_local_pool_site_joins_federation
 
     # Print cluster status
     echo ""
