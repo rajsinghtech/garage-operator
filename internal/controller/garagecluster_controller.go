@@ -6655,6 +6655,10 @@ func (r *GarageClusterReconciler) reconcileFederationWithLayout(
 		return
 	}
 
+	// Imports decide against every remote's layout; read them at most once per
+	// pass, lazily, under this pass's context rather than an import's short one.
+	ctx = withFederatedPeerLayoutCache(ctx, r.Client, cluster)
+
 	// Process each remote cluster - don't require local cluster to be healthy
 	// Federation is needed to BECOME healthy in multi-cluster setups
 	observed := make([]garagev1beta2.RemoteClusterStatus, 0, len(cluster.Spec.RemoteClusters))
@@ -7407,16 +7411,34 @@ func (r *GarageClusterReconciler) addRemoteNodesToLayoutLocked(
 		}
 	}
 
+	// Every configured remote's layout, read at most once per federation pass
+	// and only when a decision below needs it, with this remote's fresh read.
+	var peers []federatedRemoteLayout
+	peersRead := false
+	peerLayouts := func() []federatedRemoteLayout {
+		if !peersRead {
+			peers = withFreshRemoteLayout(federatedPeerLayouts(ctx, r.Client, cluster), remote, remoteLayout)
+			peersRead = true
+		}
+		return peers
+	}
+
 	// A site whose Garage has never committed a layout must not commit one of
-	// its own by importing the remote roles while the remote site already has a
+	// its own by importing remote roles while any remote site already has a
 	// committed layout: the two version-1 layouts would differ and Garage would
-	// report inconsistent histories until a later version replaced both. The
+	// report inconsistent histories until a later version replaced both. Every
+	// remote counts, not only this one: importing from another joining site
+	// (also at version 0) would commit exactly that conflicting version 1. The
 	// connections made above let Garage gossip the committed layout here; import
 	// (if anything is still missing) on top of it on a later reconcile.
-	if federatedJoinMustAwaitSharedLayout(layout, remoteLayout) {
-		log.Info("Waiting to receive the remote site's committed layout before importing its roles",
-			"cluster", remote.Name, "remoteLayoutVersion", remoteLayout.Version)
-		return nil
+	if layout.Version == 0 {
+		if committed, ok := highestFederatedRemoteLayout(peerLayouts()); ok &&
+			federatedJoinMustAwaitSharedLayout(layout, committed.layout) {
+			log.Info("Waiting to receive the federation's committed layout before importing remote roles",
+				"cluster", remote.Name, "committedRemote", committed.remote.Name,
+				"remoteLayoutVersion", committed.layout.Version)
+			return nil
+		}
 	}
 
 	// Build map of staged roles in remote cluster for quick lookup
@@ -7550,17 +7572,17 @@ func (r *GarageClusterReconciler) addRemoteNodesToLayoutLocked(
 		return nil
 	}
 
-	// Two sites that both hold a committed layout and import each other must
-	// not both commit: Garage would end up with two different layouts of the
-	// same version. Leave the import to the site the tie-break designates; its
-	// merged layout reaches this site through Garage's gossip. Bounded, so a
-	// peer that never imports cannot block this site.
+	// Committed sites that import each other must not commit at once: Garage
+	// would end up with two different layouts of the same version. Leave the
+	// import to the one site the tie-break designates across this site and all
+	// remotes (highest layout version, then smallest UID); its merged layout
+	// reaches this site through Garage's gossip. Bounded, so a designated site
+	// that never imports cannot block this one.
 	if len(newRoles) > 0 {
-		if deferred, waited := r.deferFederatedImportToPeer(cluster, remote, layout, remoteLayout); deferred {
-			log.Info("Deferring federated import to the remote site that imports for both",
-				"cluster", remote.Name, "localLayoutVersion", layout.Version,
-				"remoteLayoutVersion", remoteLayout.Version, "waited", waited.Round(time.Second).String(),
-				"maxWait", federatedImportDeferral.String())
+		if deferred, waited, importer := r.deferFederatedImportToPeer(cluster, remote, layout, peerLayouts()); deferred {
+			log.Info("Deferring federated import to the remote site that imports for all committed sites",
+				"cluster", remote.Name, "importer", importer, "localLayoutVersion", layout.Version,
+				"waited", waited.Round(time.Second).String(), "maxWait", federatedImportDeferral.String())
 			return nil
 		}
 	}

@@ -1,6 +1,6 @@
 # A fresh site joins an existing federation
 
-Status: Proposed.
+Status: Implemented.
 
 ## Problem
 
@@ -61,14 +61,16 @@ fails and the standalone inference does not apply, the new
 `federatedNodeLocalPoolBootstrapLayout` covers the federated counterpart of the
 standalone bootstrap state: `storage.replicas: 0`, no `connectTo`, no
 GarageNode for the cluster yet, and `spec.remoteClusters` set. It reads
-`GetClusterLayout` from the configured remotes in spec order, with each
+`GetClusterLayout` from every configured remote concurrently, with each
 remote's own admin token and a 10-second timeout per remote, and the unchanged
-headroom computation runs on the first layout returned. The self entry (zone
-equal to the local zone) and entries without an Admin API endpoint are
-skipped.
+headroom computation runs on the highest-version layout returned. The self
+entry (zone equal to the local zone) and entries without an Admin API endpoint
+are skipped.
 
-Every site of one federated cluster serves the same committed layout, so any
-remote that answers is authoritative for the headroom decision. If no remote
+Sites of one federated cluster converge on the same committed layout, but a
+remote that is itself still joining serves version 0. Taking the first remote
+that answers would let such a peer hide the committed layout of another, so the
+highest version wins; remotes that fail are ignored while another answers. If no remote
 answers, activation stays refused and the condition message carries both the
 local and the remote errors. Once any GarageNode exists, the local Admin API is
 the source of truth again and an outage there keeps failing closed exactly as
@@ -78,13 +80,16 @@ out-of-service, retirement cancel, identity recovery) are unchanged.
 ### A version-0 site never commits a layout while a remote has one
 
 `federatedJoinMustAwaitSharedLayout(local, remote)` is true only when the local
-layout is at version 0 and a remote layout is known to be above version 0. Two
-writers check it before committing:
+layout is at version 0 and a remote layout is known to be above version 0. The
+remote layout compared is the highest version any configured remote serves.
+Two writers check it before committing:
 
-- the federation import (`addRemoteNodesToLayoutLocked`), using the remote
-  layout it already reads during bootstrap: it logs and returns without
-  staging, and the connections it has just made let Garage gossip the
-  committed layout to the site;
+- the federation import (`addRemoteNodesToLayoutLocked`), using its fresh read
+  of the remote it imports from together with every other remote's layout: it
+  logs and returns without staging, so a site never commits version 1 by
+  importing another joining site's roles while a third site is committed; the
+  connections it has just made let Garage gossip the committed layout to the
+  site;
 - the GarageNode role commit (`reconcileNode`), through
   `awaitFederatedSharedLayout`, which reads a remote layout only when the local
   layout is at version 0 and `spec.remoteClusters` is set, and returns
