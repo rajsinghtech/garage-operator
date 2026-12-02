@@ -789,14 +789,28 @@ do not bring the site up standalone first, because that creates a second,
 independent layout.
 
 Before the site has any Garage process, nothing local can serve the layout,
-so the first pool activation decides Garage's role headroom from the
-committed layout of the first configured remote that answers. If no remote
-answers, `NodeLocalPoolsReady` stays `False` and its message names the local
-and remote errors. Once the first pool Pod runs, the site does not commit a
+so the first pool activation asks every configured remote and decides Garage's
+role headroom from the highest-version layout returned. If no remote answers,
+`NodeLocalPoolsReady` stays `False` and its message names the local and remote
+errors. Once the first pool Pod runs, the site does not commit a
 layout of its own while a remote reports a committed one: it waits until
 Garage has gossiped that layout to it and then adds its roles as the next
 version of the shared history. Add the new site to the existing sites'
 `remoteClusters` as usual so they connect back to it.
+
+Two limits apply to this remote read:
+
+- It needs at least one remote with a running Garage process. Two fresh sites
+  that use only node-local pools and list each other cannot start together:
+  neither can serve a layout to the other. Create the first site without
+  `remoteClusters` (with no federation yet, there is no second layout to
+  conflict with), wait for its layout to be committed, then create the second
+  with `remoteClusters` and add it to the first site's list.
+- It applies only while the GarageCluster has no GarageNode at all. GarageNodes
+  declared with `spec.external`, or restored from a backup onto a rebuilt
+  site, count, and then activation waits for a local Admin API that does not
+  exist yet. Declare external GarageNodes after the first pool member is
+  running, and do not restore a site's GarageNodes onto new Kubernetes Nodes.
 
 ## Upgrading development snapshots of this feature
 

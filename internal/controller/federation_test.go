@@ -1789,10 +1789,11 @@ var _ = Describe("Federation - a fresh site joins a committed shared layout", fu
 		reconciler = &GarageClusterReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
 	})
 
-	// importAgainst runs the federated import with a local Garage that has
-	// never committed a layout and a remote site at remoteVersion, and returns
-	// every layout write the local Garage received.
-	importAgainst := func(remoteVersion uint64) []string {
+	// importAgainstSites runs the federated import with a local Garage that
+	// has never committed a layout and a remote site at remoteVersion (plus,
+	// when thirdVersion >= 0, a third configured site at that version), and
+	// returns every layout write the local Garage received.
+	importAgainstSites := func(remoteVersion uint64, thirdVersion int) []string {
 		capacity := uint64(10 << 30)
 		remoteID := strings.Repeat("e", 64)
 		var writes []string
@@ -1842,6 +1843,36 @@ var _ = Describe("Federation - a fresh site joins a committed shared layout", fu
 		}))
 		defer remote.Close()
 
+		if thirdVersion >= 0 {
+			thirdLayout := garage.ClusterLayout{Version: uint64(thirdVersion)}
+			if thirdVersion > 0 {
+				thirdLayout.Roles = []garage.LayoutNodeRole{{ID: strings.Repeat("f", 64), Zone: "zone-third", Capacity: &capacity}}
+			}
+			third := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == pathGetClusterLayout {
+					_ = json.NewEncoder(w).Encode(thirdLayout)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer third.Close()
+			secretName := "third-site-token"
+			_ = k8sClient.Create(ctx, &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: testNamespace},
+				Data:       map[string][]byte{"admin-token": []byte(adminToken)},
+			})
+			cluster.Spec.RemoteClusters = []garagev1beta2.RemoteClusterConfig{{
+				Name: "third", Zone: "zone-third",
+				Connection: garagev1beta2.RemoteClusterConnection{
+					AdminAPIEndpoint: third.URL,
+					AdminTokenSecretRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: secretName}, Key: "admin-token",
+					},
+				},
+			}}
+		}
+
 		remoteStatus := &garage.ClusterStatus{Nodes: []garage.NodeInfo{{
 			ID: remoteID, IsUp: true,
 			Role: &garage.NodeAssignedRole{Zone: testZoneRemote, Capacity: &capacity, Tags: []string{
@@ -1856,6 +1887,8 @@ var _ = Describe("Federation - a fresh site joins a committed shared layout", fu
 		return writes
 	}
 
+	importAgainst := func(remoteVersion uint64) []string { return importAgainstSites(remoteVersion, -1) }
+
 	It("does not commit a layout of its own while the remote site has a committed one", func() {
 		// Committing here would create a second, different layout version 1;
 		// Garage would report inconsistent layout histories on every process.
@@ -1864,5 +1897,16 @@ var _ = Describe("Federation - a fresh site joins a committed shared layout", fu
 
 	It("still imports remote roles when every site is bootstrapping at version 0", func() {
 		Expect(importAgainst(0)).To(Equal([]string{pathUpdateLayout, pathApplyLayout}))
+	})
+
+	It("does not commit by importing from another fresh site while a third site is committed", func() {
+		// Two sites joining at once: importing the other joiner's staged roles
+		// at version 0 would commit a version 1 that conflicts with the
+		// committed site's history.
+		Expect(importAgainstSites(0, 5)).To(BeEmpty())
+	})
+
+	It("still bootstraps together when every configured site is at version 0", func() {
+		Expect(importAgainstSites(0, 0)).To(Equal([]string{pathUpdateLayout, pathApplyLayout}))
 	})
 })

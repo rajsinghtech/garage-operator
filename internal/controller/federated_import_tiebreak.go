@@ -93,52 +93,82 @@ func remoteSiteClusterUID(layout *garage.ClusterLayout, zone string) (string, bo
 	return uid, uid != ""
 }
 
-// federatedImportPeerIsImporter reports whether, of two sites that both hold a
-// committed layout and import each other, the remote site is the one that
-// imports: the site with the lexicographically smaller cluster UID.
+// federatedImportDesignatedImporter picks, among this site and every remote
+// site that serves a committed layout, the one site that imports for all of
+// them: the highest layout version, and of equal versions the lexicographically
+// smallest GarageCluster UID. It returns that remote and true when a remote is
+// the importer, and false when this site imports (or the tie-break cannot be
+// decided safely, which keeps the behavior from before the tie-break).
 //
 // Garage applies a layout version against each process's local copy only, so
-// two sites that each import the other's roles at the same moment commit two
-// different layouts with the same version, and every process reports
-// "Inconsistent layout histories" until a later version replaces both. Letting
-// exactly one site import removes that race: the other site receives the
-// merged layout through Garage's gossip as the next version on top of its own.
+// two sites that import at the same moment commit two different layouts with
+// the same version, and every process reports "Inconsistent layout histories"
+// until a later version replaces both. With exactly one importer, the others
+// receive its merged layout through Garage's gossip: LayoutHistory::merge
+// appends a version equal to current+1 or, when the incoming history no longer
+// stores anything that old, replaces the local history. The importer must hold
+// the highest version: a lower-version importer's merged layout would collide
+// with versions the others already hold, and it would adopt their newer layout,
+// which lacks its own roles.
 //
-// The tie-break applies only when both layouts are committed and the remote
-// site's UID is known; otherwise today's behavior is kept.
-func federatedImportPeerIsImporter(
+// The decision is total across all configured remotes, not pairwise: with three
+// committed sites a pairwise rule lets two sites import at once.
+//
+// This site takes part only when its layout is committed and its UID is known.
+// A remote takes part only when it served a committed layout whose roles in its
+// configured zone carry exactly one cluster-uid; unreachable, untagged, and
+// mixed-UID remotes are ignored, so they can never be designated (and never
+// block this site).
+func federatedImportDesignatedImporter(
 	cluster *garagev1beta2.GarageCluster,
-	remote garagev1beta2.RemoteClusterConfig,
-	local, remoteLayout *garage.ClusterLayout,
-) bool {
-	if cluster == nil || local == nil || remoteLayout == nil ||
-		local.Version == 0 || remoteLayout.Version == 0 {
-		return false
+	local *garage.ClusterLayout,
+	peers []federatedRemoteLayout,
+) (garagev1beta2.RemoteClusterConfig, bool) {
+	if cluster == nil || local == nil || local.Version == 0 || cluster.UID == "" {
+		return garagev1beta2.RemoteClusterConfig{}, false
 	}
 	localUID := string(cluster.UID)
-	remoteUID, ok := remoteSiteClusterUID(remoteLayout, remote.Zone)
-	return ok && localUID != "" && remoteUID != localUID && remoteUID < localUID
+	bestVersion, bestUID := local.Version, localUID
+	var best garagev1beta2.RemoteClusterConfig
+	remoteBest := false
+	for _, peer := range peers {
+		if peer.layout == nil || peer.layout.Version == 0 {
+			continue
+		}
+		uid, ok := remoteSiteClusterUID(peer.layout, peer.remote.Zone)
+		if !ok || uid == localUID {
+			continue
+		}
+		version := peer.layout.Version
+		if version > bestVersion || (version == bestVersion && uid < bestUID) {
+			bestVersion, bestUID = version, uid
+			best, remoteBest = peer.remote, true
+		}
+	}
+	return best, remoteBest
 }
 
 // deferFederatedImportToPeer reports whether this reconcile should leave the
-// import to the remote site, starting or continuing a bounded deferral. It
-// returns false (import now) once the deferral has lasted
-// federatedImportDeferral, and clears any deferral when the tie-break does not
-// apply.
+// import from remote to the designated importer, starting or continuing a
+// bounded deferral. It returns false (import now) once the deferral has lasted
+// federatedImportDeferral, and clears any deferral when this site is the
+// importer or the tie-break does not apply.
 func (r *GarageClusterReconciler) deferFederatedImportToPeer(
 	cluster *garagev1beta2.GarageCluster,
 	remote garagev1beta2.RemoteClusterConfig,
-	local, remoteLayout *garage.ClusterLayout,
-) (deferred bool, waited time.Duration) {
+	local *garage.ClusterLayout,
+	peers []federatedRemoteLayout,
+) (deferred bool, waited time.Duration, importer string) {
 	key := federatedImportDeferralKey(cluster, remote)
-	if !federatedImportPeerIsImporter(cluster, remote, local, remoteLayout) {
+	designated, ok := federatedImportDesignatedImporter(cluster, local, peers)
+	if !ok {
 		r.importDeferrals.clear(key)
-		return false, 0
+		return false, 0, ""
 	}
 	now := time.Now()
 	if r.federatedImportClock != nil {
 		now = r.federatedImportClock()
 	}
 	waited = now.Sub(r.importDeferrals.begin(key, now))
-	return waited < federatedImportDeferral, waited
+	return waited < federatedImportDeferral, waited, designated.Name
 }

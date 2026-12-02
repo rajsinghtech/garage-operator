@@ -94,30 +94,77 @@ func TestRemoteSiteClusterUID(t *testing.T) {
 	}
 }
 
-func TestFederatedImportPeerIsImporter(t *testing.T) {
+// tiebreakPeer is one configured remote site serving its own committed layout
+// in its own zone.
+func tiebreakPeer(name, zone string, version uint64, uid string) federatedRemoteLayout {
+	return federatedRemoteLayout{
+		remote: garagev1beta2.RemoteClusterConfig{Name: name, Zone: zone},
+		layout: &garage.ClusterLayout{Version: version, Roles: []garage.LayoutNodeRole{
+			tiebreakRole(name+"01", zone, "cluster:garage/garage-system", nodeClusterUIDTagPrefix+uid, "tier:storage"),
+		}},
+	}
+}
+
+func TestFederatedImportDesignatedImporter(t *testing.T) {
 	t.Parallel()
-	committed := &garage.ClusterLayout{Version: 1}
+	const (
+		uidA = "aaaaaaaa-0000-4000-8000-000000000001"
+		uidB = "bbbbbbbb-0000-4000-8000-000000000002"
+		uidC = "cccccccc-0000-4000-8000-000000000003"
+	)
+	v := func(version uint64) *garage.ClusterLayout { return &garage.ClusterLayout{Version: version} }
+	untagged := federatedRemoteLayout{
+		remote: garagev1beta2.RemoteClusterConfig{Name: "legacy", Zone: "zone-legacy"},
+		layout: &garage.ClusterLayout{Version: 9, Roles: []garage.LayoutNodeRole{
+			tiebreakRole("ll01", "zone-legacy", "cluster:garage/garage-system"),
+		}},
+	}
+	mixed := federatedRemoteLayout{
+		remote: garagev1beta2.RemoteClusterConfig{Name: "mixed", Zone: "zone-mixed"},
+		layout: &garage.ClusterLayout{Version: 9, Roles: []garage.LayoutNodeRole{
+			tiebreakRole("mm01", "zone-mixed", nodeClusterUIDTagPrefix+uidA),
+			tiebreakRole("mm02", "zone-mixed", nodeClusterUIDTagPrefix+uidB),
+		}},
+	}
 	cases := []struct {
-		name         string
-		localUID     string
-		local        *garage.ClusterLayout
-		remoteLayout *garage.ClusterLayout
-		want         bool
+		name     string
+		localUID string
+		local    *garage.ClusterLayout
+		peers    []federatedRemoteLayout
+		want     string // "" = this site imports
 	}{
-		{"lower-UID peer imports for both", tiebreakHighUID, committed, tiebreakRemoteLayout(1, tiebreakLowUID), true},
-		{"higher-UID peer leaves the import to this site", tiebreakLowUID, committed, tiebreakRemoteLayout(1, tiebreakHighUID), false},
-		{"uncommitted local layout keeps today's behavior", tiebreakHighUID, &garage.ClusterLayout{Version: 0}, tiebreakRemoteLayout(1, tiebreakLowUID), false},
-		{"uncommitted remote layout keeps today's behavior", tiebreakHighUID, committed, tiebreakRemoteLayout(0, tiebreakLowUID), false},
-		{"unknown remote layout keeps today's behavior", tiebreakHighUID, committed, nil, false},
-		{"identical UID is not a peer", tiebreakLowUID, committed, tiebreakRemoteLayout(1, tiebreakLowUID), false},
-		{"local cluster without UID keeps today's behavior", "", committed, tiebreakRemoteLayout(1, tiebreakLowUID), false},
+		// Two sites, equal versions: the smaller UID imports.
+		{"two sites equal version, peer has smaller UID", uidB, v(1), []federatedRemoteLayout{tiebreakPeer("a", "zone-a", 1, uidA)}, "a"},
+		{"two sites equal version, this site has smaller UID", uidA, v(1), []federatedRemoteLayout{tiebreakPeer("b", "zone-b", 1, uidB)}, ""},
+		// Two sites, unequal versions: the higher version imports whatever the UIDs.
+		{"smaller-UID site at v1 defers to v3 site", uidA, v(1), []federatedRemoteLayout{tiebreakPeer("b", "zone-b", 3, uidB)}, "b"},
+		{"larger-UID site at v3 imports", uidB, v(3), []federatedRemoteLayout{tiebreakPeer("a", "zone-a", 1, uidA)}, ""},
+		// Three sites, equal versions: only the globally smallest UID imports.
+		{"three sites: A imports", uidA, v(1), []federatedRemoteLayout{tiebreakPeer("b", "zone-b", 1, uidB), tiebreakPeer("c", "zone-c", 1, uidC)}, ""},
+		{"three sites: B defers to A, not only to C", uidB, v(1), []federatedRemoteLayout{tiebreakPeer("c", "zone-c", 1, uidC), tiebreakPeer("a", "zone-a", 1, uidA)}, "a"},
+		{"three sites: C defers to A", uidC, v(1), []federatedRemoteLayout{tiebreakPeer("a", "zone-a", 1, uidA), tiebreakPeer("b", "zone-b", 1, uidB)}, "a"},
+		// Three sites, unequal versions: the highest version imports.
+		{"three sites: highest version imports", uidC, v(4), []federatedRemoteLayout{tiebreakPeer("a", "zone-a", 1, uidA), tiebreakPeer("b", "zone-b", 2, uidB)}, ""},
+		{"three sites: A defers to highest version B", uidA, v(1), []federatedRemoteLayout{tiebreakPeer("b", "zone-b", 4, uidB), tiebreakPeer("c", "zone-c", 2, uidC)}, "b"},
+		{"three sites: version tie between peers goes to smaller UID", uidC, v(1), []federatedRemoteLayout{tiebreakPeer("b", "zone-b", 5, uidB), tiebreakPeer("a", "zone-a", 5, uidA)}, "a"},
+		// Fallbacks: nothing that cannot be ranked is ever designated.
+		{"untagged remote is ignored", uidB, v(1), []federatedRemoteLayout{untagged}, ""},
+		{"mixed-UID remote is ignored", uidB, v(1), []federatedRemoteLayout{mixed}, ""},
+		{"unreachable remote (absent) leaves this site importing", uidB, v(1), nil, ""},
+		{"uncommitted remote is ignored", uidB, v(1), []federatedRemoteLayout{tiebreakPeer("a", "zone-a", 0, uidA)}, ""},
+		{"nil remote layout is ignored", uidB, v(1), []federatedRemoteLayout{{remote: garagev1beta2.RemoteClusterConfig{Name: "a", Zone: "zone-a"}}}, ""},
+		{"identical UID is not a peer", uidA, v(1), []federatedRemoteLayout{tiebreakPeer("a", "zone-a", 3, uidA)}, ""},
+		{"uncommitted local layout keeps today's behavior", uidB, v(0), []federatedRemoteLayout{tiebreakPeer("a", "zone-a", 1, uidA)}, ""},
+		{"local cluster without UID keeps today's behavior", "", v(1), []federatedRemoteLayout{tiebreakPeer("a", "zone-a", 1, uidA)}, ""},
+		{"ranked remote still wins next to unrankable ones", uidC, v(1), []federatedRemoteLayout{untagged, mixed, tiebreakPeer("a", "zone-a", 1, uidA)}, "a"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			cluster, remote := tiebreakSite(tc.localUID)
-			if got := federatedImportPeerIsImporter(cluster, remote, tc.local, tc.remoteLayout); got != tc.want {
-				t.Fatalf("federatedImportPeerIsImporter = %v, want %v", got, tc.want)
+			cluster, _ := tiebreakSite(tc.localUID)
+			got, ok := federatedImportDesignatedImporter(cluster, tc.local, tc.peers)
+			if (tc.want == "") != !ok || (ok && got.Name != tc.want) {
+				t.Fatalf("federatedImportDesignatedImporter = (%q, %v), want %q", got.Name, ok, tc.want)
 			}
 		})
 	}
@@ -127,38 +174,73 @@ func TestDeferFederatedImportToPeerIsBounded(t *testing.T) {
 	t.Parallel()
 	cluster, remote := tiebreakSite(tiebreakHighUID)
 	local := &garage.ClusterLayout{Version: 1}
-	remoteLayout := tiebreakRemoteLayout(1, tiebreakLowUID)
+	peers := []federatedRemoteLayout{{remote: remote, layout: tiebreakRemoteLayout(1, tiebreakLowUID)}}
 	start := time.Date(2026, 12, 1, 23, 0, 0, 0, time.UTC)
 	now := start
 	r := &GarageClusterReconciler{federatedImportClock: func() time.Time { return now }}
 
-	if deferred, waited := r.deferFederatedImportToPeer(cluster, remote, local, remoteLayout); !deferred || waited != 0 {
-		t.Fatalf("first call = (%v, %s), want a fresh deferral", deferred, waited)
+	if deferred, waited, importer := r.deferFederatedImportToPeer(cluster, remote, local, peers); !deferred || waited != 0 || importer != remote.Name {
+		t.Fatalf("first call = (%v, %s, %q), want a fresh deferral to %q", deferred, waited, importer, remote.Name)
 	}
 	now = start.Add(federatedImportDeferral - time.Second)
-	if deferred, waited := r.deferFederatedImportToPeer(cluster, remote, local, remoteLayout); !deferred ||
+	if deferred, waited, _ := r.deferFederatedImportToPeer(cluster, remote, local, peers); !deferred ||
 		waited != federatedImportDeferral-time.Second {
 		t.Fatalf("within the bound = (%v, %s), want still deferred", deferred, waited)
 	}
 	now = start.Add(federatedImportDeferral)
-	if deferred, _ := r.deferFederatedImportToPeer(cluster, remote, local, remoteLayout); deferred {
+	if deferred, _, _ := r.deferFederatedImportToPeer(cluster, remote, local, peers); deferred {
 		t.Fatal("deferral outlived its bound; a peer that never imports would block this site forever")
 	}
 
 	// When the tie-break stops applying, the recorded deferral is cleared, so a
 	// later need to defer starts a full new window instead of importing at once.
-	if deferred, _ := r.deferFederatedImportToPeer(cluster, remote, local, nil); deferred {
+	if deferred, _, _ := r.deferFederatedImportToPeer(cluster, remote, local, nil); deferred {
 		t.Fatal("deferred without a known remote layout")
 	}
 	now = start.Add(10 * federatedImportDeferral)
-	if deferred, waited := r.deferFederatedImportToPeer(cluster, remote, local, remoteLayout); !deferred || waited != 0 {
+	if deferred, waited, _ := r.deferFederatedImportToPeer(cluster, remote, local, peers); !deferred || waited != 0 {
 		t.Fatalf("after reset = (%v, %s), want a fresh deferral", deferred, waited)
 	}
 
 	// Deferrals are per GarageCluster and remote.
 	other := remote
 	other.Name = "another-peer"
-	if deferred, waited := r.deferFederatedImportToPeer(cluster, other, local, remoteLayout); !deferred || waited != 0 {
+	if deferred, waited, _ := r.deferFederatedImportToPeer(cluster, other, local, peers); !deferred || waited != 0 {
 		t.Fatalf("second remote = (%v, %s), want its own fresh deferral", deferred, waited)
+	}
+
+	// A higher local version makes this site the importer and clears its deferral.
+	if deferred, _, _ := r.deferFederatedImportToPeer(cluster, other, &garage.ClusterLayout{Version: 2}, peers); deferred {
+		t.Fatal("a site holding the highest layout version deferred its import")
+	}
+}
+
+func TestHighestFederatedRemoteLayout(t *testing.T) {
+	t.Parallel()
+	if _, ok := highestFederatedRemoteLayout(nil); ok {
+		t.Fatal("no served layout reported a highest one")
+	}
+	served := []federatedRemoteLayout{
+		tiebreakPeer("fresh", "zone-a", 0, tiebreakLowUID),
+		tiebreakPeer("committed", "zone-b", 5, tiebreakHighUID),
+		tiebreakPeer("also-five", "zone-c", 5, tiebreakLowUID),
+		{remote: garagev1beta2.RemoteClusterConfig{Name: "nil"}},
+	}
+	best, ok := highestFederatedRemoteLayout(served)
+	if !ok || best.remote.Name != "committed" {
+		t.Fatalf("highest = (%q, %v), want the first v5 remote", best.remote.Name, ok)
+	}
+}
+
+func TestWithFreshRemoteLayout(t *testing.T) {
+	t.Parallel()
+	cached := []federatedRemoteLayout{tiebreakPeer("a", "zone-a", 1, tiebreakLowUID), tiebreakPeer("b", "zone-b", 1, tiebreakHighUID)}
+	fresh := &garage.ClusterLayout{Version: 7}
+	out := withFreshRemoteLayout(cached, cached[0].remote, fresh)
+	if len(out) != 2 || out[0].remote.Name != "b" || out[1].layout != fresh {
+		t.Fatalf("fresh read did not replace the cached entry: %+v", out)
+	}
+	if out := withFreshRemoteLayout(cached, cached[0].remote, nil); len(out) != 1 || out[0].remote.Name != "b" {
+		t.Fatalf("an unread remote kept a stale cached layout: %+v", out)
 	}
 }

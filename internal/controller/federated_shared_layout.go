@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -68,53 +69,181 @@ func remoteClusterAdminToken(
 	return GetStaticAdminToken(ctx, c, cluster)
 }
 
-// readFederatedRemoteLayout returns the committed Garage layout served by the
-// first configured remote site that answers, together with that remote's name.
-// Every site of one federated Garage cluster serves the same layout, so any
-// answering remote is authoritative for it.
+// federatedRemoteLayout is the layout one configured remote site served.
+type federatedRemoteLayout struct {
+	remote garagev1beta2.RemoteClusterConfig
+	layout *garage.ClusterLayout
+}
+
+// readFederatedRemoteLayouts asks every eligible configured remote site for its
+// Garage layout, concurrently and with a per-remote timeout, and returns the
+// layouts that were served, in spec order.
 //
-// Remotes are tried in spec order. The self entry (zone equal to the local
-// zone, as in templated deployments) and entries without an Admin API endpoint
-// are skipped. It returns (nil, "", nil) when no remote is eligible to be
-// asked, and an error when at least one was asked but none answered.
+// The self entry (zone equal to the local zone, as in templated deployments)
+// and entries without an Admin API endpoint are skipped. asked reports whether
+// any remote was eligible; failures names the remotes that did not answer.
+func readFederatedRemoteLayouts(
+	ctx context.Context,
+	c client.Client,
+	cluster *garagev1beta2.GarageCluster,
+) (served []federatedRemoteLayout, failures []string, asked bool) {
+	if cluster == nil {
+		return nil, nil, false
+	}
+	localZone := localGatewayZone(cluster)
+	type result struct {
+		layout  *garage.ClusterLayout
+		failure string
+	}
+	eligible := make([]garagev1beta2.RemoteClusterConfig, 0, len(cluster.Spec.RemoteClusters))
+	for _, remote := range cluster.Spec.RemoteClusters {
+		if remote.Zone == localZone || remote.Connection.AdminAPIEndpoint == "" {
+			continue
+		}
+		eligible = append(eligible, remote)
+	}
+	if len(eligible) == 0 {
+		return nil, nil, false
+	}
+	results := make([]result, len(eligible))
+	var wg sync.WaitGroup
+	for i := range eligible {
+		remote := eligible[i]
+		token, err := remoteClusterAdminToken(ctx, c, cluster, remote)
+		if err != nil {
+			results[i].failure = fmt.Sprintf("remote cluster %q admin token: %v", remote.Name, err)
+			continue
+		}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			readCtx, cancel := context.WithTimeout(ctx, federatedRemoteLayoutReadTimeout)
+			defer cancel()
+			layout, err := garage.NewClient(remote.Connection.AdminAPIEndpoint, token).GetClusterLayout(readCtx)
+			switch {
+			case err != nil:
+				results[i].failure = fmt.Sprintf("remote cluster %q layout: %v", remote.Name, err)
+			case layout == nil:
+				results[i].failure = fmt.Sprintf("remote cluster %q returned no layout", remote.Name)
+			default:
+				results[i].layout = layout
+			}
+		}(i)
+	}
+	wg.Wait()
+	for i := range eligible {
+		if results[i].layout != nil {
+			served = append(served, federatedRemoteLayout{remote: eligible[i], layout: results[i].layout})
+			continue
+		}
+		failures = append(failures, results[i].failure)
+	}
+	return served, failures, true
+}
+
+// highestFederatedRemoteLayout returns the served layout with the highest
+// version; the earliest in spec order wins a tie.
+func highestFederatedRemoteLayout(served []federatedRemoteLayout) (federatedRemoteLayout, bool) {
+	best := -1
+	for i := range served {
+		if served[i].layout == nil {
+			continue
+		}
+		if best < 0 || served[i].layout.Version > served[best].layout.Version {
+			best = i
+		}
+	}
+	if best < 0 {
+		return federatedRemoteLayout{}, false
+	}
+	return served[best], true
+}
+
+// readFederatedRemoteLayout returns the highest-version Garage layout served by
+// any configured remote site, together with that remote's name.
+//
+// Every remote is asked, not just the first that answers: in a federation of
+// three or more sites, a peer that is itself still joining (version 0) must not
+// hide another peer that already holds the committed layout. Remotes that fail
+// are ignored as long as one answers. It returns (nil, "", nil) when no remote
+// is eligible to be asked, and an error when at least one was asked but none
+// answered.
 func readFederatedRemoteLayout(
 	ctx context.Context,
 	c client.Client,
 	cluster *garagev1beta2.GarageCluster,
 ) (*garage.ClusterLayout, string, error) {
-	if cluster == nil {
-		return nil, "", nil
-	}
-	localZone := localGatewayZone(cluster)
-	asked := false
-	var failures []string
-	for _, remote := range cluster.Spec.RemoteClusters {
-		if remote.Zone == localZone || remote.Connection.AdminAPIEndpoint == "" {
-			continue
-		}
-		asked = true
-		token, err := remoteClusterAdminToken(ctx, c, cluster, remote)
-		if err != nil {
-			failures = append(failures, fmt.Sprintf("remote cluster %q admin token: %v", remote.Name, err))
-			continue
-		}
-		readCtx, cancel := context.WithTimeout(ctx, federatedRemoteLayoutReadTimeout)
-		layout, err := garage.NewClient(remote.Connection.AdminAPIEndpoint, token).GetClusterLayout(readCtx)
-		cancel()
-		if err != nil {
-			failures = append(failures, fmt.Sprintf("remote cluster %q layout: %v", remote.Name, err))
-			continue
-		}
-		if layout == nil {
-			failures = append(failures, fmt.Sprintf("remote cluster %q returned no layout", remote.Name))
-			continue
-		}
-		return layout, remote.Name, nil
-	}
+	served, failures, asked := readFederatedRemoteLayouts(ctx, c, cluster)
 	if !asked {
 		return nil, "", nil
 	}
-	return nil, "", fmt.Errorf("no remote cluster served the shared Garage layout: %s", strings.Join(failures, "; "))
+	best, ok := highestFederatedRemoteLayout(served)
+	if !ok {
+		return nil, "", fmt.Errorf("no remote cluster served the shared Garage layout: %s", strings.Join(failures, "; "))
+	}
+	return best.layout, best.remote.Name, nil
+}
+
+// federatedPeerLayoutsKey carries a per-federation-pass, lazily filled cache
+// of every remote site's layout, so the per-remote import does not re-read all
+// remotes once per remote and does not spend its own short layout timeout on
+// it.
+type federatedPeerLayoutsKey struct{}
+
+type federatedPeerLayoutCache struct {
+	once   sync.Once
+	fetch  func() []federatedRemoteLayout
+	served []federatedRemoteLayout
+}
+
+// withFederatedPeerLayoutCache returns ctx carrying a cache whose single read
+// uses ctx itself (the federation pass), not a later, shorter-lived child.
+func withFederatedPeerLayoutCache(
+	ctx context.Context,
+	c client.Client,
+	cluster *garagev1beta2.GarageCluster,
+) context.Context {
+	cache := &federatedPeerLayoutCache{}
+	cache.fetch = func() []federatedRemoteLayout {
+		served, _, _ := readFederatedRemoteLayouts(ctx, c, cluster)
+		return served
+	}
+	return context.WithValue(ctx, federatedPeerLayoutsKey{}, cache)
+}
+
+// federatedPeerLayouts returns the layouts every reachable configured remote
+// serves, from the federation pass cache when ctx carries one.
+func federatedPeerLayouts(
+	ctx context.Context,
+	c client.Client,
+	cluster *garagev1beta2.GarageCluster,
+) []federatedRemoteLayout {
+	if cache, ok := ctx.Value(federatedPeerLayoutsKey{}).(*federatedPeerLayoutCache); ok && cache != nil {
+		cache.once.Do(func() { cache.served = cache.fetch() })
+		return cache.served
+	}
+	served, _, _ := readFederatedRemoteLayouts(ctx, c, cluster)
+	return served
+}
+
+// withFreshRemoteLayout returns peers with the entry for remote replaced by (or
+// extended with) the layout just read from it.
+func withFreshRemoteLayout(
+	peers []federatedRemoteLayout,
+	remote garagev1beta2.RemoteClusterConfig,
+	layout *garage.ClusterLayout,
+) []federatedRemoteLayout {
+	out := make([]federatedRemoteLayout, 0, len(peers)+1)
+	for _, peer := range peers {
+		if peer.remote.Name == remote.Name {
+			continue
+		}
+		out = append(out, peer)
+	}
+	if layout != nil {
+		out = append(out, federatedRemoteLayout{remote: remote, layout: layout})
+	}
+	return out
 }
 
 // federatedJoinMustAwaitSharedLayout reports whether a site must not commit a
