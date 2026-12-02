@@ -780,6 +780,24 @@ node-derived source-site zones. Outside that combination, `zoneFrom` remains
 independent from the node-local pool name and may derive multiple actual
 failure domains within one workload-owning cluster.
 
+### Adding a fresh site to an existing federation
+
+A new site can join an established federated layout with only node-local
+pools. Declare `spec.remoteClusters` on the new GarageCluster from the start
+(each entry with a reachable `connection.adminApiEndpoint` and admin token);
+do not bring the site up standalone first, because that creates a second,
+independent layout.
+
+Before the site has any Garage process, nothing local can serve the layout,
+so the first pool activation decides Garage's role headroom from the
+committed layout of the first configured remote that answers. If no remote
+answers, `NodeLocalPoolsReady` stays `False` and its message names the local
+and remote errors. Once the first pool Pod runs, the site does not commit a
+layout of its own while a remote reports a committed one: it waits until
+Garage has gossiped that layout to it and then adds its roles as the next
+version of the shared history. Add the new site to the existing sites'
+`remoteClusters` as usual so they connect back to it.
+
 ## Upgrading development snapshots of this feature
 
 Node-local pools are new in v0.7.0; released v0.6.29 and the

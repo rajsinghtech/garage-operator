@@ -24,6 +24,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1762,3 +1763,106 @@ func TestReconcileFederationPopulatesRemoteClusterStatus(t *testing.T) {
 		t.Fatalf("expected empty status.remoteClusters when spec.remoteClusters is cleared, got %+v", cluster.Status.RemoteClusters)
 	}
 }
+
+var _ = Describe("Federation - a fresh site joins a committed shared layout", func() {
+	const (
+		testNamespace = "federation-join-test"
+		clusterName   = "joining-cluster"
+		adminToken    = "test-admin-token-value"
+	)
+
+	var (
+		reconciler *GarageClusterReconciler
+		cluster    *garagev1beta2.GarageCluster
+	)
+
+	BeforeEach(func() {
+		_ = k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: testNamespace}})
+		cluster = &garagev1beta2.GarageCluster{
+			ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: testNamespace},
+			Spec: garagev1beta2.GarageClusterSpec{
+				Zone:        testZoneLocal,
+				Storage:     &garagev1beta2.StorageSpec{Replicas: 0},
+				Replication: &garagev1beta2.ReplicationConfig{Factor: 2},
+			},
+		}
+		reconciler = &GarageClusterReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+	})
+
+	// importAgainst runs the federated import with a local Garage that has
+	// never committed a layout and a remote site at remoteVersion, and returns
+	// every layout write the local Garage received.
+	importAgainst := func(remoteVersion uint64) []string {
+		capacity := uint64(10 << 30)
+		remoteID := strings.Repeat("e", 64)
+		var writes []string
+		// A minimal local Garage: staging is observable and Apply commits it.
+		var mu sync.Mutex
+		localLayout := garage.ClusterLayout{Version: 0}
+		local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case pathGetLayoutHistory:
+				_ = json.NewEncoder(w).Encode(garage.LayoutHistoryResponse{
+					CurrentVersion: localLayout.Version,
+					Versions: []garage.LayoutVersion{{
+						Version: localLayout.Version, Status: garage.LayoutVersionStatusCurrent,
+					}},
+				})
+			case pathGetClusterLayout:
+				_ = json.NewEncoder(w).Encode(localLayout)
+			case pathUpdateLayout:
+				writes = append(writes, r.URL.Path)
+				var req garage.UpdateClusterLayoutRequest
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				localLayout.StagedRoleChanges = append(localLayout.StagedRoleChanges, req.Roles...)
+				_ = json.NewEncoder(w).Encode(localLayout)
+			case pathApplyLayout:
+				writes = append(writes, r.URL.Path)
+				localLayout = committedStubLayout(localLayout, true)
+				_ = json.NewEncoder(w).Encode(localLayout)
+			default:
+				w.WriteHeader(http.StatusOK)
+			}
+		}))
+		defer local.Close()
+		remoteLayout := garage.ClusterLayout{Version: remoteVersion}
+		if remoteVersion > 0 {
+			remoteLayout.Roles = []garage.LayoutNodeRole{{ID: remoteID, Zone: testZoneRemote, Capacity: &capacity}}
+		}
+		remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path == pathGetClusterLayout {
+				_ = json.NewEncoder(w).Encode(remoteLayout)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer remote.Close()
+
+		remoteStatus := &garage.ClusterStatus{Nodes: []garage.NodeInfo{{
+			ID: remoteID, IsUp: true,
+			Role: &garage.NodeAssignedRole{Zone: testZoneRemote, Capacity: &capacity, Tags: []string{
+				"cluster:garage/remote-ns", "cluster-uid:remote-site-uid", testTierStorageTag,
+			}},
+		}}}
+		err := reconciler.addRemoteNodesToLayout(ctx, cluster,
+			garage.NewClient(local.URL, adminToken), garage.NewClient(remote.URL, adminToken),
+			remoteStatus, &garage.ClusterStatus{},
+			garagev1beta2.RemoteClusterConfig{Name: testTagRemoteCluster, Zone: testZoneRemote})
+		Expect(err).NotTo(HaveOccurred())
+		return writes
+	}
+
+	It("does not commit a layout of its own while the remote site has a committed one", func() {
+		// Committing here would create a second, different layout version 1;
+		// Garage would report inconsistent layout histories on every process.
+		Expect(importAgainst(3)).To(BeEmpty())
+	})
+
+	It("still imports remote roles when every site is bootstrapping at version 0", func() {
+		Expect(importAgainst(0)).To(Equal([]string{pathUpdateLayout, pathApplyLayout}))
+	})
+})

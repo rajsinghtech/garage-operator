@@ -7407,6 +7407,18 @@ func (r *GarageClusterReconciler) addRemoteNodesToLayoutLocked(
 		}
 	}
 
+	// A site whose Garage has never committed a layout must not commit one of
+	// its own by importing the remote roles while the remote site already has a
+	// committed layout: the two version-1 layouts would differ and Garage would
+	// report inconsistent histories until a later version replaced both. The
+	// connections made above let Garage gossip the committed layout here; import
+	// (if anything is still missing) on top of it on a later reconcile.
+	if federatedJoinMustAwaitSharedLayout(layout, remoteLayout) {
+		log.Info("Waiting to receive the remote site's committed layout before importing its roles",
+			"cluster", remote.Name, "remoteLayoutVersion", remoteLayout.Version)
+		return nil
+	}
+
 	// Build map of staged roles in remote cluster for quick lookup
 	remoteStagedRoles := make(map[string]*garage.NodeRoleChange)
 	if remoteLayout != nil {
@@ -7752,31 +7764,7 @@ func (r *GarageClusterReconciler) getRemoteAdminToken(
 	cluster *garagev1beta2.GarageCluster,
 	remote garagev1beta2.RemoteClusterConfig,
 ) (string, error) {
-	// Use remote-specific token if configured
-	if remote.Connection.AdminTokenSecretRef != nil {
-		secret := &corev1.Secret{}
-		if err := r.Get(ctx, types.NamespacedName{
-			Name:      remote.Connection.AdminTokenSecretRef.Name,
-			Namespace: cluster.Namespace,
-		}, secret); err != nil {
-			return "", err
-		}
-
-		key := DefaultAdminTokenKey
-		if remote.Connection.AdminTokenSecretRef.Key != "" {
-			key = remote.Connection.AdminTokenSecretRef.Key
-		}
-
-		if secret.Data != nil {
-			if tokenData, ok := secret.Data[key]; ok {
-				return string(tokenData), nil
-			}
-		}
-		return "", fmt.Errorf("admin token key %s not found in secret", key)
-	}
-
-	// Fall back to local admin token (for shared-secret setups)
-	return GetStaticAdminToken(ctx, r.Client, cluster)
+	return remoteClusterAdminToken(ctx, r.Client, cluster, remote)
 }
 
 // getAdminToken resolves the established-process control credential. Direct
