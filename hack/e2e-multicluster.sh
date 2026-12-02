@@ -1262,6 +1262,35 @@ EOF
     return 1
 }
 
+# Both sites bootstrapped on their own, so their version-1 layouts necessarily
+# differ and Garage reports that when they first connect. Every later version
+# is written after federation and must be identical everywhere: two sites that
+# import each other at the same moment would each commit a different version 2.
+test_federated_layout_history_consistent() {
+    log_test "Testing that federation never committed two different layouts of one version..."
+
+    local ctx garage_logs conflicts=""
+    for ctx in "kind-$CLUSTER1_NAME" "kind-$CLUSTER2_NAME"; do
+        # Capture first, then filter: `kubectl logs | grep -q` under pipefail
+        # reports a match as failure once grep closes the pipe (SIGPIPE).
+        garage_logs=$(kubectl --context "$ctx" logs -n "$NAMESPACE" -l garage.rajsingh.info/cluster=garage \
+            --all-containers --tail=-1 --prefix --max-log-requests=20 2>/dev/null || true)
+        local later_versions
+        later_versions=$(grep -o "Inconsistent layout histories: different layout compositions for version [0-9]*" <<<"$garage_logs" |
+            awk '$NF >= 2 {print $NF}' | sort -un | tr '\n' ' ' || true)
+        if [ -n "${later_versions// /}" ]; then
+            conflicts="$conflicts $ctx(versions ${later_versions% })"
+        fi
+    done
+
+    if [ -n "$conflicts" ]; then
+        test_fail "Federated layout history: Garage reported two different layouts for one post-federation version on:$conflicts"
+        return 1
+    fi
+    test_pass "Federated layout history: no post-federation layout version was committed twice"
+    return 0
+}
+
 test_independent_cluster_operations() {
     log_test "Testing independent operations on both clusters..."
 
@@ -3054,6 +3083,7 @@ main() {
     # independently. Establish the shared status barrier before creating
     # resources whose controllers depend on the settled federated layout.
     run_e2e_test test_cluster_layout_version
+    run_e2e_test test_federated_layout_history_consistent
 
     echo ""
     log_info "--- Resource Creation Tests ---"
