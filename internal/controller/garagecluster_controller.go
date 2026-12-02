@@ -146,6 +146,11 @@ type GarageClusterReconciler struct {
 	blockResyncQuietPeriod       time.Duration
 	// redundancyClock is a test seam for the full-redundancy proof (#474).
 	redundancyClock func() time.Time
+	// importDeferrals tracks bounded deferrals of a federated import to the
+	// peer site chosen by the import tie-break; federatedImportClock is its
+	// test seam.
+	importDeferrals      federatedImportDeferrals
+	federatedImportClock func() time.Time
 	// Test seam for first-upgrade static Admin-token verification. Production
 	// sends the token only to the exact ownership-proven Pod set.
 	staticAdminTokenProbe func(context.Context, string, string) error
@@ -7528,8 +7533,24 @@ func (r *GarageClusterReconciler) addRemoteNodesToLayoutLocked(
 	intendedRoles = append(intendedRoles, reclaimed...)
 
 	if len(intendedRoles) == 0 {
+		r.importDeferrals.clear(federatedImportDeferralKey(cluster, remote))
 		log.V(1).Info("All remote nodes already in layout", "cluster", remote.Name)
 		return nil
+	}
+
+	// Two sites that both hold a committed layout and import each other must
+	// not both commit: Garage would end up with two different layouts of the
+	// same version. Leave the import to the site the tie-break designates; its
+	// merged layout reaches this site through Garage's gossip. Bounded, so a
+	// peer that never imports cannot block this site.
+	if len(newRoles) > 0 {
+		if deferred, waited := r.deferFederatedImportToPeer(cluster, remote, layout, remoteLayout); deferred {
+			log.Info("Deferring federated import to the remote site that imports for both",
+				"cluster", remote.Name, "localLayoutVersion", layout.Version,
+				"remoteLayoutVersion", remoteLayout.Version, "waited", waited.Round(time.Second).String(),
+				"maxWait", federatedImportDeferral.String())
+			return nil
+		}
 	}
 
 	// A local GarageNode can have staged its own role before federation discovers
@@ -7569,6 +7590,7 @@ func (r *GarageClusterReconciler) addRemoteNodesToLayoutLocked(
 		return fmt.Errorf("failed to apply exclusively owned federated layout: %w", err)
 	}
 
+	r.importDeferrals.clear(federatedImportDeferralKey(cluster, remote))
 	log.Info("Applied federated layout", "cluster", remote.Name, "nodesAdded", len(newRoles))
 	return nil
 }
