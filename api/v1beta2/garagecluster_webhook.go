@@ -234,7 +234,11 @@ func (v *GarageClusterValidator) ValidateUpdate(ctx context.Context, oldObj, new
 	if err != nil {
 		return nil, err
 	}
-	legacyShapeWarnings, err := neutralizeLegacyGarageClusterTierShapeForValidation(oldObj, newObj, validationObj)
+	// A stored object written before a defaulted field existed must still count
+	// as unchanged when the mutating webhook fills that default into an otherwise
+	// identical update (allowUnchangedLegacy compares the defaulted old spec).
+	specUnchanged := allowUnchangedLegacy || equality.Semantic.DeepEqual(oldObj.Spec, newObj.Spec)
+	legacyShapeWarnings, err := neutralizeLegacyGarageClusterTierShapeForValidation(oldObj, newObj, validationObj, specUnchanged)
 	if err != nil {
 		return nil, err
 	}
@@ -466,6 +470,15 @@ func legacyRPCSecretMigrationSourceChangeAllowed(oldCluster, newCluster *GarageC
 	oldCopy := oldCluster.DeepCopy()
 	oldCopy.Spec.Network.RPCSecretRef = newCluster.Spec.Network.RPCSecretRef.DeepCopy()
 	return equality.Semantic.DeepEqual(oldCopy.Spec, newCluster.Spec)
+}
+
+// LegacyRPCSecretMigrationSourceChangeAllowed reports whether oldCluster ->
+// newCluster is exactly the staging half of the released GARAGE_RPC_SECRET
+// migration (see legacyRPCSecretMigrationSourceChangeAllowed). The v1beta1
+// webhook evaluates the same exemption on the hub form of its view so both
+// admission versions agree under matchPolicy: Equivalent.
+func LegacyRPCSecretMigrationSourceChangeAllowed(oldCluster, newCluster *GarageCluster) bool {
+	return legacyRPCSecretMigrationSourceChangeAllowed(oldCluster, newCluster)
 }
 
 func garageClusterHasOnlyRetainedLegacyRPCSecretEnvironment(cluster *GarageCluster) bool {
@@ -1973,7 +1986,7 @@ func neutralizeLegacyGarageClusterReplicaBoundsForValidation(
 }
 
 func neutralizeLegacyGarageClusterTierShapeForValidation(
-	oldCluster, newCluster, validationCluster *GarageCluster,
+	oldCluster, newCluster, validationCluster *GarageCluster, specUnchanged bool,
 ) (admission.Warnings, error) {
 	if oldCluster == nil || newCluster == nil || validationCluster == nil {
 		return nil, nil
@@ -1983,18 +1996,22 @@ func neutralizeLegacyGarageClusterTierShapeForValidation(
 	newHasConflictingOwnership := newCluster.Spec.Storage != nil && newCluster.Spec.ConnectTo != nil
 	if newHasConflictingOwnership {
 		oldHasConflictingOwnership := oldCluster.Spec.Storage != nil && oldCluster.Spec.ConnectTo != nil
-		if !oldHasConflictingOwnership || !equality.Semantic.DeepEqual(oldCluster.Spec, newCluster.Spec) {
+		if !oldHasConflictingOwnership || !specUnchanged {
 			return warnings, fmt.Errorf("legacy spec.storage together with spec.connectTo may remain only on a byte-for-byte unchanged spec while metadata/finalizers are repaired; remove one ownership model before changing the spec")
 		}
 		validationCluster.Spec.ConnectTo = nil
 		warnings = append(warnings, "legacy spec.storage together with spec.connectTo is temporarily tolerated only for an unchanged-spec metadata/finalizer update; remove one ownership model")
 	}
 
-	if newCluster.Spec.Storage != nil && newCluster.Spec.Storage.Replicas > 0 &&
+	// Only an operator-managed (non-Manual) default group renders PVCs from
+	// spec.storage.metadata/data. Under an effective Manual storage policy the
+	// replicas field has no workload semantics and validateStorageTier does not
+	// require volumes on create, so ordinary updates must not be refused here.
+	if garageClusterHasManagedDefaultPool(newCluster) &&
 		(newCluster.Spec.Storage.Metadata == nil || newCluster.Spec.Storage.Data == nil) {
 		oldMissingDefaultVolumes := oldCluster.Spec.Storage != nil && oldCluster.Spec.Storage.Replicas > 0 &&
 			(oldCluster.Spec.Storage.Metadata == nil || oldCluster.Spec.Storage.Data == nil)
-		if !oldMissingDefaultVolumes || !equality.Semantic.DeepEqual(oldCluster.Spec, newCluster.Spec) {
+		if !oldMissingDefaultVolumes || !specUnchanged {
 			return warnings, fmt.Errorf("legacy default storage replicas without both metadata and data may remain only on a byte-for-byte unchanged spec while metadata/finalizers are repaired; add both volumes or scale the default group to zero")
 		}
 		validationCluster.Spec.Storage.Replicas = 0

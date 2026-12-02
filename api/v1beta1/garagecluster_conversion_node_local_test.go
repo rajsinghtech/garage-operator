@@ -54,6 +54,11 @@ func nodeLocalPoolHub() *v1beta2.GarageCluster {
 					},
 				}},
 			},
+			// Node-local pools require an Admin token so the operator can manage
+			// their layout roles (enforced by the hub validator).
+			Admin: &v1beta2.AdminConfig{AdminTokenSecretRef: &corev1.SecretKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: "garage-admin-token"},
+			}},
 		},
 	}
 }

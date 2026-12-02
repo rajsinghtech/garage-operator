@@ -49,5 +49,8 @@ func TestValidateUpdateWarnsWritableDataPathWithoutCapacity(t *testing.T) {
 func dataPathCapacityAdmissionCluster(path DataPath) *GarageCluster {
 	cluster := discoveryTestCluster("", nil)
 	cluster.Spec.Storage.Data = &VolumeConfig{Paths: []DataPath{path}}
+	// The hub (v1beta2) validator, which every v1beta1 request also passes,
+	// requires a metadata volume whenever the default group has replicas.
+	cluster.Spec.Storage.Metadata = &VolumeConfig{Type: VolumeTypeEmptyDir}
 	return cluster
 }
