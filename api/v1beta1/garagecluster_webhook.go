@@ -164,7 +164,51 @@ func (v *GarageClusterValidator) ValidateCreate(ctx context.Context, obj *Garage
 			"v1beta2-only conversion annotations are reserved and cannot be supplied through a v1beta1 create; use the v1beta2 API",
 		)
 	}
+	if err := validateV1Beta1ViewAsHub(ctx, nil, obj); err != nil {
+		return warnings, err
+	}
 	return warnings, nil
+}
+
+// validateV1Beta1ViewAsHub runs the v1beta2 (hub and storage version)
+// validator against the hub form of a v1beta1 view.
+//
+// Both GarageCluster validating webhooks use matchPolicy: Equivalent, so the
+// API server already sends every request to the v1beta2 validator as well; a
+// request is admitted only when both allow it. Re-running the hub rules here
+// therefore cannot reject anything the API server would admit, but it keeps the
+// v1beta1 validator from silently missing a protection the hub enforces (zoneFrom
+// keys, node-local pool immutability, unified gateway-tier limits, management
+// handle Admin paths, the per-tier storage.layoutPolicy one-way rule, ...) when
+// it is exercised on its own. Hub warnings are dropped because the v1beta2
+// webhook already returns them for the same request.
+func validateV1Beta1ViewAsHub(ctx context.Context, oldObj, newObj *GarageCluster) error {
+	newHub, err := v1beta1ViewToHub(newObj)
+	if err != nil {
+		return err
+	}
+	validator := &v1beta2.GarageClusterValidator{}
+	if oldObj == nil {
+		_, err = validator.ValidateCreate(ctx, newHub)
+		return err
+	}
+	oldHub, err := v1beta1ViewToHub(oldObj)
+	if err != nil {
+		return err
+	}
+	_, err = validator.ValidateUpdate(ctx, oldHub, newHub)
+	return err
+}
+
+// v1beta1ViewToHub converts a copy of a v1beta1 view to the hub. ConvertTo
+// shares ObjectMeta maps with its source and strips the conversion transport
+// annotations, so the caller's object must not be passed directly.
+func v1beta1ViewToHub(view *GarageCluster) (*v1beta2.GarageCluster, error) {
+	hub := &v1beta2.GarageCluster{}
+	if err := view.DeepCopy().ConvertTo(hub); err != nil {
+		return nil, fmt.Errorf("convert v1beta1 GarageCluster to v1beta2 for validation: %w", err)
+	}
+	return hub, nil
 }
 
 // ValidateUpdate implements admission.Validator so a webhook will be registered for the type.
@@ -237,7 +281,7 @@ func (v *GarageClusterValidator) ValidateUpdate(ctx context.Context, oldObj, new
 	}
 	oldSource, newSource := v1beta1EffectiveRPCIdentitySource(oldObj), v1beta1EffectiveRPCIdentitySource(newObj)
 	attachesFirstHandleSource := oldObj.isManagementHandle() && newObj.isManagementHandle() && oldSource == "" && newSource != ""
-	if oldSource != newSource && !attachesFirstHandleSource {
+	if oldSource != newSource && !attachesFirstHandleSource && !v1beta1LegacyRPCSecretMigrationSourceChangeAllowed(oldObj, newObj) {
 		return warnings, fmt.Errorf("RPC identity source is immutable after create (%s -> %s): Garage has no dual-secret bridge, so live rotation would partition a sequentially restarted mesh", oldSource, newSource)
 	}
 	siteRoleWarnings, err := validateLayoutSiteRoleUpdate(oldObj, newObj)
@@ -291,6 +335,16 @@ func (v *GarageClusterValidator) ValidateUpdate(ctx context.Context, oldObj, new
 	} else if dbWarn != "" {
 		warnings = append(warnings, dbWarn)
 	}
+	// Same one-way rule for the per-tier storage override (mirrors v1beta2).
+	// Only the default storage group carries spec.storage.layoutPolicy; an edge
+	// gateway view has no storage tier in the hub.
+	if !oldObj.Spec.Gateway && !newObj.Spec.Gateway && !oldObj.isManagementHandle() && !newObj.isManagementHandle() {
+		oldStorage := oldObj.effectiveStorageLayoutPolicy()
+		newStorage := newObj.effectiveStorageLayoutPolicy()
+		if oldStorage == layoutPolicyManual && newStorage != "" && newStorage != layoutPolicyManual {
+			return warnings, fmt.Errorf("spec.storage.layoutPolicy transition from Manual to Auto is not supported (one-way only) — see issue #190")
+		}
+	}
 
 	// Replication factor cannot be changed after cluster creation
 	oldFactor := 0
@@ -326,8 +380,27 @@ func (v *GarageClusterValidator) ValidateUpdate(ctx context.Context, oldObj, new
 			return warnings, fmt.Errorf("positive-capacity removal requires the old generation to be fully prepared before changing topology: %w", err)
 		}
 	}
+	if err := validateV1Beta1ViewAsHub(ctx, oldObj, newObj); err != nil {
+		return warnings, err
+	}
 
 	return warnings, nil
+}
+
+// v1beta1LegacyRPCSecretMigrationSourceChangeAllowed applies the v1beta2
+// staging exemption for the released GARAGE_RPC_SECRET migration. The retained
+// override may live in the default group's env or in a preserved gateway-tier
+// payload, so evaluate it on the hub form rather than re-deriving it here.
+func v1beta1LegacyRPCSecretMigrationSourceChangeAllowed(oldObj, newObj *GarageCluster) bool {
+	oldHub, err := v1beta1ViewToHub(oldObj)
+	if err != nil {
+		return false
+	}
+	newHub, err := v1beta1ViewToHub(newObj)
+	if err != nil {
+		return false
+	}
+	return v1beta2.LegacyRPCSecretMigrationSourceChangeAllowed(oldHub, newHub)
 }
 
 func v1beta1EffectiveRPCIdentitySource(cluster *GarageCluster) string {
@@ -438,8 +511,11 @@ func validateV1Beta1DefaultVolumeUpdate(oldCluster, newCluster *GarageCluster) e
 	if err := validateV1Beta1VolumeDataSourceRefsImmutable(oldCluster, newCluster); err != nil {
 		return err
 	}
+	// Mirrors v1beta2 garageClusterHasManagedGateway: under layoutPolicy Manual
+	// the operator renders no gateway workload, so spec.storage.metadata (the
+	// v1beta1 spelling of spec.gateway.metadata) has no live PVC to protect.
 	if oldCluster.Spec.Gateway && newCluster.Spec.Gateway &&
-		(oldCluster.Spec.Replicas > 0 || newCluster.Spec.Replicas > 0) {
+		(v1beta1HasManagedEdgeGateway(oldCluster) || v1beta1HasManagedEdgeGateway(newCluster)) {
 		oldGatewayMetadata := v1Beta1GatewayMetadataWithoutUnsupportedClaimTemplate(oldCluster.Spec.Storage.Metadata)
 		newGatewayMetadata := v1Beta1GatewayMetadataWithoutUnsupportedClaimTemplate(newCluster.Spec.Storage.Metadata)
 		// volumeAttributesClassName is mutable on a live volume (the operator
@@ -482,6 +558,11 @@ func validateV1Beta1DefaultVolumeUpdate(oldCluster, newCluster *GarageCluster) e
 		}
 	}
 	return nil
+}
+
+func v1beta1HasManagedEdgeGateway(cluster *GarageCluster) bool {
+	return cluster != nil && cluster.Spec.Gateway && cluster.Spec.Replicas > 0 &&
+		cluster.Spec.LayoutPolicy != layoutPolicyManual
 }
 
 func v1Beta1GatewayMetadataWithoutUnsupportedClaimTemplate(volume *VolumeConfig) *VolumeConfig {
@@ -882,6 +963,24 @@ func (v *GarageClusterValidator) ValidateDelete(ctx context.Context, obj *Garage
 		return nil, nil
 	}
 	garageclusterlog.Info("validate delete", "name", obj.Name)
+	warnings, err := validateV1Beta1GarageClusterDelete(ctx, obj)
+	if err != nil {
+		return warnings, err
+	}
+	// Same hub cross-check as create/update: the v1beta2 delete gate validates
+	// the full terminal storage-drain token (actor apiVersion, timestamps, and
+	// canonical node-ID sets), which the v1beta1 view only partially checks.
+	hub, err := v1beta1ViewToHub(obj)
+	if err != nil {
+		return warnings, err
+	}
+	if _, err := (&v1beta2.GarageClusterValidator{}).ValidateDelete(ctx, hub); err != nil {
+		return warnings, err
+	}
+	return warnings, nil
+}
+
+func validateV1Beta1GarageClusterDelete(ctx context.Context, obj *GarageCluster) (admission.Warnings, error) {
 	if v1beta1HasStorage(obj) && len(obj.Spec.RemoteClusters) > 0 && obj.Spec.DeletionPolicy == "" {
 		return nil, fmt.Errorf("deleting a federated GarageCluster requires an explicit spec.deletionPolicy: use Drain to retire this site safely, or Destroy only when the entire Garage store is being torn down")
 	}
@@ -2060,10 +2159,13 @@ func (r *GarageCluster) validateStorage() error {
 		return fmt.Errorf("storage.metadata.paths: paths is only valid for data volumes")
 	}
 
-	if !r.isDataEphemeral() {
-		if r.Spec.Storage.Data == nil {
-			return fmt.Errorf("storage.data: must specify data storage configuration")
-		}
+	// Mirrors v1beta2 validateStorageTier: volumes are required only while the
+	// default StatefulSet/PVC group has replicas. A storage tier scaled to zero
+	// (fully drained, node-local-only, or about to be repopulated) needs none.
+	if r.Spec.Replicas > 0 && r.Spec.Storage.Data == nil {
+		return fmt.Errorf("storage.data: must specify data storage configuration")
+	}
+	if !r.isDataEphemeral() && r.Spec.Storage.Data != nil {
 		if r.Spec.Storage.Data.Size == nil && len(r.Spec.Storage.Data.Paths) == 0 {
 			return fmt.Errorf("storage.data.size: must specify size for persistent data storage (or use storage.data.paths for multi-disk)")
 		}

@@ -2988,12 +2988,17 @@ func TestGarageCluster_ValidateStorage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cluster := &GarageCluster{Spec: GarageClusterSpec{Storage: tt.storage}}
+			cluster := &GarageCluster{Spec: GarageClusterSpec{Replicas: 1, Storage: tt.storage}}
 			err := cluster.validateStorage()
 			if (err != nil) != tt.wantErr {
 				t.Errorf("validateStorage() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
+	}
+	// Mirrors v1beta2: a default group scaled to zero needs no volumes.
+	zero := &GarageCluster{Spec: GarageClusterSpec{Replicas: 0}}
+	if err := zero.validateStorage(); err != nil {
+		t.Errorf("validateStorage() rejected a zero-replica default group without volumes: %v", err)
 	}
 }
 
