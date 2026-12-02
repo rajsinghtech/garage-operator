@@ -696,7 +696,7 @@ func v1beta1PositiveStorageRemoval(oldCluster, newCluster *GarageCluster) bool {
 	// drain boundary as N -> N-1. Auto -> Manual remains an ownership handoff,
 	// not an operator-driven removal.
 	if v1beta1HasManagedDefaultPool(oldCluster) &&
-		newCluster.Spec.LayoutPolicy != layoutPolicyManual &&
+		newCluster.effectiveStorageLayoutPolicy() != layoutPolicyManual &&
 		newCluster.Spec.Replicas < oldCluster.Spec.Replicas {
 		return true
 	}
@@ -705,7 +705,7 @@ func v1beta1PositiveStorageRemoval(oldCluster, newCluster *GarageCluster) bool {
 
 func v1beta1HasManagedDefaultPool(cluster *GarageCluster) bool {
 	return v1beta1HasStorage(cluster) && cluster.Spec.Replicas > 0 &&
-		cluster.Spec.LayoutPolicy != layoutPolicyManual
+		cluster.effectiveStorageLayoutPolicy() != layoutPolicyManual
 }
 
 func v1beta1StorageRemovalIsTopologyOnly(oldCluster, newCluster *GarageCluster) bool {
