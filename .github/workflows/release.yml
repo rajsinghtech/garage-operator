@@ -66,11 +66,9 @@ jobs:
             for _ in $(seq 1 60); do
               run_id="$(gh api --method GET \
                 "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/runs" \
-                -f event=push \
-                -f head_sha="${GITHUB_SHA}" \
-                -f per_page=20 \
-                | jq -r --arg ref "${GITHUB_REF_NAME}" \
-                  '.workflow_runs[] | select(.head_branch == $ref) | .id' \
+                -f per_page=100 \
+                | jq -r --arg sha "${GITHUB_SHA}" --arg ref "${GITHUB_REF_NAME}" \
+                  '.workflow_runs[] | select(.event == "push" and .head_sha == $sha and .head_branch == $ref) | .id' \
                 | sed -n '1p')"
               if [ -n "$run_id" ]; then
                 break
