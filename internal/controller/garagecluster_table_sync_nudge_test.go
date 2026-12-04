@@ -133,20 +133,48 @@ func TestTableSyncNudger_GraceAndRateLimit(t *testing.T) {
 	if got := n.due("c", 2, stalled, t0.Add(tableSyncStallGrace+tableSyncNudgeInterval)); !reflect.DeepEqual(got, stalled) {
 		t.Fatalf("not re-nudged after the rate limit: %v", got)
 	}
-	// A pass without the signature restarts the grace period.
-	n.due("c", 2, nil, t0.Add(time.Hour))
-	if got := n.due("c", 2, stalled, t0.Add(time.Hour+time.Second)); len(got) != 0 {
-		t.Fatalf("recurrence nudged without a fresh grace period: %v", got)
+	// Third nudge for the same node and version is refused (cap = 2).
+	if got := n.due("c", 2, stalled, t0.Add(tableSyncStallGrace+3*tableSyncNudgeInterval)); len(got) != 0 {
+		t.Fatalf("nudged past the per-version cap: %v", got)
 	}
-	// A new current version restarts it too.
-	n.due("c", 2, stalled, t0.Add(2*time.Hour))
-	if got := n.due("c", 3, stalled, t0.Add(2*time.Hour+tableSyncStallGrace)); len(got) != 0 {
+	// A new current version restarts grace and the cap.
+	if got := n.due("c", 3, stalled, t0.Add(time.Hour)); len(got) != 0 {
 		t.Fatalf("new version nudged without a fresh grace period: %v", got)
 	}
-	// Another cluster's pass does not reset this one.
-	n.due("other", 7, nil, t0.Add(2*time.Hour+tableSyncStallGrace))
-	if got := n.due("c", 3, stalled, t0.Add(2*time.Hour+2*tableSyncStallGrace)); !reflect.DeepEqual(got, stalled) {
-		t.Fatalf("other cluster's pass reset the grace period: %v", got)
+	if got := n.due("c", 3, stalled, t0.Add(time.Hour+tableSyncStallGrace)); !reflect.DeepEqual(got, stalled) {
+		t.Fatalf("new version not nudged after grace: %v", got)
+	}
+	// Another cluster's pass does not touch this one.
+	n.due("other", 7, nil, t0.Add(2*time.Hour))
+	if _, ok := n.clusters["c"]; !ok {
+		t.Fatal("other cluster's pass dropped this cluster's state")
+	}
+}
+
+// The repair makes the workers Busy for a pass, then the signature returns if
+// the lagging table is one Tables does not cover. That flap must not reset the
+// rate limit, or the operator would relaunch the repair every grace period.
+func TestTableSyncNudger_FlapDoesNotResetRateLimit(t *testing.T) {
+	n := &tableSyncNudger{clusters: map[string]map[string]*tableSyncNudgeState{}}
+	t0 := time.Unix(1_800_000_000, 0)
+	stalled := []string{nudgeNodeA}
+	n.due("c", 2, stalled, t0)
+	if got := n.due("c", 2, stalled, t0.Add(tableSyncStallGrace)); len(got) != 1 {
+		t.Fatalf("first nudge missing: %v", got)
+	}
+	launches := 1
+	// Simulate the default one-minute status cadence for an hour: after each
+	// repair one pass sees Busy workers, then the signature is back.
+	for i := 1; i <= 60; i++ {
+		now := t0.Add(tableSyncStallGrace + time.Duration(i)*time.Minute)
+		var s []string
+		if i%3 != 1 {
+			s = stalled
+		}
+		launches += len(n.due("c", 2, s, now))
+	}
+	if launches > tableSyncMaxNudgesPerVersion {
+		t.Fatalf("%d repairs launched in an hour of flapping, want at most %d", launches, tableSyncMaxNudgesPerVersion)
 	}
 }
 

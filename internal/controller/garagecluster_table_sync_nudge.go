@@ -67,15 +67,20 @@ const (
 	// layout version. A Tables repair replaces an in-progress full sync
 	// (add_full_sync overwrites todo, src/table/sync.rs:504-521), so repeated
 	// nudges must stay rare even though they are only sent to idle workers.
-	tableSyncNudgeInterval     = 5 * time.Minute
-	tableSyncWorkerSuffix      = " sync"
-	eventReasonTableSyncNudged = "TableSyncNudged"
+	tableSyncNudgeInterval = 5 * time.Minute
+	// tableSyncMaxNudgesPerVersion bounds the nudges for one node and one
+	// layout version. After that the node is left to Garage's own 10-minute
+	// anti-entropy timer, which is never worse than no nudge at all.
+	tableSyncMaxNudgesPerVersion = 2
+	tableSyncWorkerSuffix        = " sync"
+	eventReasonTableSyncNudged   = "TableSyncNudged"
 )
 
 type tableSyncNudgeState struct {
 	version   uint64
 	firstSeen time.Time
 	lastNudge time.Time
+	nudges    int
 }
 
 // tableSyncNudger remembers, per GarageCluster and node, since when the
@@ -141,42 +146,68 @@ func tableSyncWorkersIdle(list []garage.WorkerInfo) bool {
 }
 
 // due records one status pass's stalled nodes for a cluster and returns
-// the ones to nudge now. A node that is no longer stalled, or a new current
-// layout version, restarts the grace period.
+// the ones to nudge now.
+//
+// The rate limit must survive the repair itself: a Tables repair makes the
+// sync workers Busy, so the next pass may not see the signature, and if the
+// tracker is held back by a table the repair does not cover (mpu, counters)
+// the signature returns as soon as the workers go Idle again. lastNudge and
+// the per-version count are therefore kept while a node is merely not stalled
+// for a pass; only firstSeen (the grace period) restarts. Entries for an older
+// layout version are dropped.
 func (n *tableSyncNudger) due(clusterKey string, currentVersion uint64, stalled []string, now time.Time) []string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	nodes := n.clusters[clusterKey]
-	if len(stalled) == 0 {
-		delete(n.clusters, clusterKey)
-		return nil
-	}
 	if nodes == nil {
+		if len(stalled) == 0 {
+			return nil
+		}
 		nodes = map[string]*tableSyncNudgeState{}
 		n.clusters[clusterKey] = nodes
+	}
+	for id, st := range nodes {
+		if st.version != currentVersion {
+			delete(nodes, id)
+		}
 	}
 	live := make(map[string]bool, len(stalled))
 	var out []string
 	for _, id := range stalled {
 		live[id] = true
 		st := nodes[id]
-		if st == nil || st.version != currentVersion {
+		if st == nil {
 			nodes[id] = &tableSyncNudgeState{version: currentVersion, firstSeen: now}
 			continue
 		}
+		if st.firstSeen.IsZero() {
+			st.firstSeen = now
+			continue
+		}
 		if now.Sub(st.firstSeen) < tableSyncStallGrace {
+			continue
+		}
+		if st.nudges >= tableSyncMaxNudgesPerVersion {
 			continue
 		}
 		if !st.lastNudge.IsZero() && now.Sub(st.lastNudge) < tableSyncNudgeInterval {
 			continue
 		}
 		st.lastNudge = now
+		st.nudges++
 		out = append(out, id)
 	}
-	for id := range nodes {
-		if !live[id] {
+	for id, st := range nodes {
+		if live[id] {
+			continue
+		}
+		st.firstSeen = time.Time{}
+		if st.nudges == 0 {
 			delete(nodes, id)
 		}
+	}
+	if len(nodes) == 0 {
+		delete(n.clusters, clusterKey)
 	}
 	return out
 }
