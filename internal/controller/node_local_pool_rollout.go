@@ -275,7 +275,18 @@ func (r *GarageClusterReconciler) reconcileNodeLocalPoolRollout(
 		if !node.DeletionTimestamp.IsZero() {
 			return false, fmt.Sprintf("refusing to replace a managed pod while GarageNode %s is deleting", node.Name), nil
 		}
+		// #696: mirror the first pass. An exempt StatefulSet-backed node (an
+		// acknowledged lost source fenced to zero, or a drain/suspended node
+		// that left the layout) was deliberately left out of allMembers. It is
+		// not "newly observed"; treating it as such blocked every pod
+		// replacement for as long as any retiring node existed, so
+		// StorageRolloutReady, and the drain waiting on it, never converged.
+		// The exemption is re-evaluated on this fresh read, so a node that
+		// stopped being exempt since the first pass still forces a re-plan.
 		if _, expected := expectedGarageNodes[node.Name]; !expected {
+			if !isNodeLocalPoolBacked(node) && garageNodeExemptFromAdminAndRolloutProof(node) {
+				continue
+			}
 			return false, fmt.Sprintf("waiting for newly observed GarageNode %s to settle before replacing another managed pod", node.Name), nil
 		}
 	}
@@ -631,6 +642,13 @@ func (r *GarageClusterReconciler) recoverNodeLocalPoolRolloutExclusion(
 		if node.Spec.ClusterRef.Name != cluster.Name ||
 			(node.Spec.ClusterRef.Namespace != "" && node.Spec.ClusterRef.Namespace != cluster.Namespace) ||
 			isNodeLocalPoolBacked(node) || node.Spec.External != nil {
+			continue
+		}
+		// #696: an exempt retiring node (acknowledged lost source fenced to
+		// zero, or drain/suspended and out of the layout) is not a rollout
+		// member when the handoff starts, so it cannot gate the handoff's
+		// release either. The persisted actor itself is always validated.
+		if node.Name != record.GarageNodeName && garageNodeExemptFromAdminAndRolloutProof(node) {
 			continue
 		}
 		memberKey := "garage-node:" + node.Name
