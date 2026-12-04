@@ -287,8 +287,7 @@ jobs:
             --set prometheusRules.enabled=true \
             --set prometheusRules.customRules.GarageHighBlockResyncQueue.for=2h \
             --show-only templates/prometheusrules.yaml)"
-          # shellcheck disable=SC2016 # $labels is Prometheus template text, not a shell variable
-          grep -q 'items on {{ $labels.instance }} for 2h\."$' <<<"$rules"
+          grep -q 'items in its block resync queue for 2h\."$' <<<"$rules"
           grep -q '^          for: 2h$' <<<"$rules"
           if grep -q 'rpc_netapp_request_counter' <<<"$rules"; then
             echo "PrometheusRule queries a metric Garage does not export" >&2

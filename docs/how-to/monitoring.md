@@ -179,6 +179,15 @@ rule. `customRules.<AlertName>.severity` and `.for` override the rendered
 severity or duration; `additionalRuleLabels`, `additionalRuleAnnotations`,
 and per-group labels/annotations are applied to the generated rules.
 
+The availability and storage alerts are per node: they keep the `namespace`
+and `pod` labels and name the node as `namespace/pod`, or by its `instance`
+when the scrape has no `pod` label. `GarageClusterUnhealthy`,
+`GarageClusterUnavailable`, `GarageStorageNodeDown` and
+`GaragePartitionsDegraded` read gauges that every node reports, so they are
+aggregated by `namespace` and `job`: one alert per Garage cluster, raised when
+any node reports the problem. Like the dashboard, this assumes one
+GarageCluster per namespace.
+
 The quota rules use the post-rename bucket series listed above, a 90% threshold,
 and a 15-minute `for` period. The utilization series are intentionally absent
 when a bucket has no limit; the alert expressions also require a positive limit,

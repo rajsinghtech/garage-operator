@@ -13,6 +13,11 @@
 {{- end }}
 {{- end }}
 {{- end }}
+{{- /* Alert template text naming what an alert is about. A node is its pod
+(namespace/pod), or its instance when the scrape has no pod label. A Garage
+cluster is identified by its namespace, as in the bundled dashboard. */}}
+{{- $node := `{{ if $labels.pod }}{{ with $labels.namespace }}{{ . }}/{{ end }}{{ $labels.pod }}{{ else }}{{ $labels.instance }}{{ end }}` }}
+{{- $cluster := `Garage cluster{{ with $labels.namespace }} in namespace {{ . }}{{ end }}` }}
 {{- if and .Values.prometheusRules.enabled $enabled -}}
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
@@ -39,8 +44,8 @@ spec:
 {{- if .Values.prometheusRules.additionalRuleGroupAnnotations.availability }}
 {{ toYaml .Values.prometheusRules.additionalRuleGroupAnnotations.availability | indent 12 }}
 {{- end }}
-            summary: "Garage node {{ "{{" }} $labels.instance {{ "}}" }} is down"
-            description: "Garage node {{ "{{" }} $labels.instance {{ "}}" }} has been unreachable for more than {{ $for }}."
+            summary: "Garage node {{ $node }} is down"
+            description: "Garage node {{ $node }} has been unreachable for more than {{ $for }}."
           expr: up{job="garage"} == 0
           for: {{ $for }}
           {{- with .Values.prometheusRules.keepFiringFor }}
@@ -67,12 +72,12 @@ spec:
 {{- if .Values.prometheusRules.additionalRuleGroupAnnotations.availability }}
 {{ toYaml .Values.prometheusRules.additionalRuleGroupAnnotations.availability | indent 12 }}
 {{- end }}
-            summary: "High RPC error rate on {{ "{{" }} $labels.instance {{ "}}" }}"
-            description: "More than 10% of RPC requests are failing on {{ "{{" }} $labels.instance {{ "}}" }} for {{ $for }}."
+            summary: "High RPC error rate on {{ $node }}"
+            description: "Garage node {{ $node }} has had more than 10% of its RPC requests failing for {{ $for }}."
           # rate() drops __name__; keep each counter family distinct until sum.
           # Otherwise identical remaining labels collide and the rule fails to evaluate.
           expr: |
-            sum by (instance) (
+            sum by (namespace, pod, instance) (
               label_replace(rate(rpc_netapp_error_counter{job="garage"}[5m]), "error_type", "netapp", "", "")
               or
               label_replace(rate(rpc_garage_error_counter{job="garage"}[5m]), "error_type", "garage", "", "")
@@ -80,7 +85,7 @@ spec:
               label_replace(rate(rpc_timeout_counter{job="garage"}[5m]), "error_type", "timeout", "", "")
             )
             /
-            sum by (instance) (rate(rpc_request_counter{job="garage"}[5m])) > 0.1
+            sum by (namespace, pod, instance) (rate(rpc_request_counter{job="garage"}[5m])) > 0.1
           for: {{ $for }}
           {{- with .Values.prometheusRules.keepFiringFor }}
           keep_firing_for: "{{ . }}"
@@ -110,8 +115,8 @@ spec:
 {{- if .Values.prometheusRules.additionalRuleGroupAnnotations.storage }}
 {{ toYaml .Values.prometheusRules.additionalRuleGroupAnnotations.storage | indent 12 }}
 {{- end }}
-            summary: "Garage block resync errors on {{ "{{" }} $labels.instance {{ "}}" }}"
-            description: "{{ "{{" }} $value {{ "}}" }} blocks failed to resync on {{ "{{" }} $labels.instance {{ "}}" }}. Data integrity may be affected."
+            summary: "Garage block resync errors on {{ $node }}"
+            description: "Garage node {{ $node }} has {{ "{{" }} $value {{ "}}" }} blocks that failed to resync. Data integrity may be affected."
           expr: block_resync_errored_blocks{job="garage"} > 0
           for: {{ $for }}
           {{- with .Values.prometheusRules.keepFiringFor }}
@@ -138,8 +143,8 @@ spec:
 {{- if .Values.prometheusRules.additionalRuleGroupAnnotations.storage }}
 {{ toYaml .Values.prometheusRules.additionalRuleGroupAnnotations.storage | indent 12 }}
 {{- end }}
-            summary: "Large block resync queue on {{ "{{" }} $labels.instance {{ "}}" }}"
-            description: "Block resync queue has {{ "{{" }} $value {{ "}}" }} items on {{ "{{" }} $labels.instance {{ "}}" }} for {{ $for }}."
+            summary: "Large block resync queue on {{ $node }}"
+            description: "Garage node {{ $node }} has {{ "{{" }} $value {{ "}}" }} items in its block resync queue for {{ $for }}."
           expr: block_resync_queue_length{job="garage"} > 10000
           for: {{ $for }}
           {{- with .Values.prometheusRules.keepFiringFor }}
@@ -166,8 +171,8 @@ spec:
 {{- if .Values.prometheusRules.additionalRuleGroupAnnotations.storage }}
 {{ toYaml .Values.prometheusRules.additionalRuleGroupAnnotations.storage | indent 12 }}
 {{- end }}
-            summary: "Low disk space on Garage node {{ "{{" }} $labels.instance {{ "}}" }}"
-            description: "Garage node {{ "{{" }} $labels.instance {{ "}}" }} has less than 10% disk space remaining."
+            summary: "Low disk space on Garage node {{ $node }}"
+            description: "Garage node {{ $node }} has less than 10% disk space remaining."
           expr: |
             (garage_local_disk_avail{job="garage"} / garage_local_disk_total{job="garage"}) < 0.1
           for: {{ $for }}
@@ -265,9 +270,11 @@ spec:
 {{- if .Values.prometheusRules.additionalRuleGroupAnnotations.cluster }}
 {{ toYaml .Values.prometheusRules.additionalRuleGroupAnnotations.cluster | indent 12 }}
 {{- end }}
-            summary: "Garage cluster unhealthy on {{ "{{" }} $labels.instance {{ "}}" }}"
-            description: "Garage cluster is reporting unhealthy status for at least {{ $for }}. Data may be unavailable."
-          expr: cluster_healthy{job="garage"} == 0
+            summary: "{{ $cluster }} is unhealthy"
+            description: "{{ $cluster }} is reporting unhealthy status for at least {{ $for }}. Data may be unavailable."
+          # Every node reports the cluster state; alert once per cluster when
+          # any node reports it unhealthy.
+          expr: min by (namespace, job) (cluster_healthy{job="garage"}) == 0
           for: {{ $for }}
           {{- with .Values.prometheusRules.keepFiringFor }}
           keep_firing_for: "{{ . }}"
@@ -293,9 +300,9 @@ spec:
 {{- if .Values.prometheusRules.additionalRuleGroupAnnotations.cluster }}
 {{ toYaml .Values.prometheusRules.additionalRuleGroupAnnotations.cluster | indent 12 }}
 {{- end }}
-            summary: "Garage cluster unavailable on {{ "{{" }} $labels.instance {{ "}}" }}"
-            description: "Garage cluster cannot serve requests (quorum lost) for at least {{ $for }}."
-          expr: cluster_available{job="garage"} == 0
+            summary: "{{ $cluster }} is unavailable"
+            description: "{{ $cluster }} cannot serve requests (quorum lost) for at least {{ $for }}."
+          expr: min by (namespace, job) (cluster_available{job="garage"}) == 0
           for: {{ $for }}
           {{- with .Values.prometheusRules.keepFiringFor }}
           keep_firing_for: "{{ . }}"
@@ -321,9 +328,10 @@ spec:
 {{- if .Values.prometheusRules.additionalRuleGroupAnnotations.cluster }}
 {{ toYaml .Values.prometheusRules.additionalRuleGroupAnnotations.cluster | indent 12 }}
 {{- end }}
-            summary: "Garage storage node(s) down on {{ "{{" }} $labels.instance {{ "}}" }}"
-            description: "Not all storage nodes are healthy."
-          expr: cluster_storage_nodes_ok{job="garage"} < cluster_storage_nodes{job="garage"}
+            summary: "{{ $cluster }} has storage node(s) down"
+            description: "{{ $cluster }} has {{ "{{" }} $value {{ "}}" }} storage node(s) that are not healthy."
+          # The value is the largest number of unhealthy storage nodes any node reports.
+          expr: max by (namespace, job) (cluster_storage_nodes{job="garage"} - cluster_storage_nodes_ok{job="garage"}) > 0
           for: {{ $for }}
           {{- with .Values.prometheusRules.keepFiringFor }}
           keep_firing_for: "{{ . }}"
@@ -349,9 +357,9 @@ spec:
 {{- if .Values.prometheusRules.additionalRuleGroupAnnotations.cluster }}
 {{ toYaml .Values.prometheusRules.additionalRuleGroupAnnotations.cluster | indent 12 }}
 {{- end }}
-            summary: "Garage partitions degraded on {{ "{{" }} $labels.instance {{ "}}" }}"
-            description: "Not all replicas available for some partitions for at least {{ $for }}."
-          expr: cluster_partitions_all_ok{job="garage"} < cluster_partitions{job="garage"}
+            summary: "{{ $cluster }} has degraded partitions"
+            description: "{{ $cluster }} has {{ "{{" }} $value {{ "}}" }} partitions without all replicas available for at least {{ $for }}."
+          expr: max by (namespace, job) (cluster_partitions{job="garage"} - cluster_partitions_all_ok{job="garage"}) > 0
           for: {{ $for }}
           {{- with .Values.prometheusRules.keepFiringFor }}
           keep_firing_for: "{{ . }}"
