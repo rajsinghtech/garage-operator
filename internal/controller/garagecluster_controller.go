@@ -7006,7 +7006,11 @@ func (r *GarageClusterReconciler) connectAndObserveRemoteClusterWithLayout(
 	}
 	layoutCtx, layoutCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer layoutCancel()
-	if err := r.addRemoteNodesToLayout(layoutCtx, cluster, localClient, remoteClient, remoteStatus, localStatus, remote); err != nil {
+	if err := r.addRemoteNodesToLayout(layoutCtx, cluster, localClient, remoteClient, remoteStatus, localStatus, remote); stderrors.Is(err, errLayoutMutationBusy) {
+		// Both controllers take the coordinator on their 1-minute pass, so they
+		// meet routinely; like gateway tombstone cleanup, wait for the next pass.
+		log.V(1).Info("Waiting to import remote roles behind another layout writer", "cluster", remote.Name, "reason", err.Error())
+	} else if err != nil {
 		log.Error(err, "Failed to add remote nodes to layout", "cluster", remote.Name)
 		if stderrors.Is(err, errLayoutChangesDropped) {
 			emitLayoutEvent(r.EventRecorder, cluster, corev1.EventTypeWarning, eventReasonLayoutChangesDropped,
