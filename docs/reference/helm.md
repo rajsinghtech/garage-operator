@@ -78,10 +78,10 @@ The chart is `oci://ghcr.io/rajsinghtech/charts/garage-operator`. The commented 
 
 ```bash
 helm show values oci://ghcr.io/rajsinghtech/charts/garage-operator \
-  --version 0.9.6 > values.yaml
+  --version 0.9.7 > values.yaml
 helm template garage-operator \
   oci://ghcr.io/rajsinghtech/charts/garage-operator \
-  --version 0.9.6 \
+  --version 0.9.7 \
   --namespace garage-operator-system \
   --values values.yaml > rendered.yaml
 ```
