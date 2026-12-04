@@ -62,7 +62,7 @@ Setting `--set webhooks.enabled=false` skips cert-manager, but it removes the ad
 Release images and Helm charts are signed with [cosign](https://docs.sigstore.dev/) using keyless signing from GitHub Actions, so there are no long-lived keys. They also carry SLSA build provenance, and the image has an SPDX SBOM. All of these are stored in GHCR next to the artifact.
 
 ```bash
-IMAGE=ghcr.io/rajsinghtech/garage-operator:v0.9.7
+IMAGE=ghcr.io/rajsinghtech/garage-operator:v0.9.8
 
 # Signature
 cosign verify "$IMAGE" \
