@@ -3191,6 +3191,20 @@ func (in *RedundancyProofEvidence) DeepCopyInto(out *RedundancyProofEvidence) {
 			(*out)[key] = val
 		}
 	}
+	if in.SyncQueueMarks != nil {
+		in, out := &in.SyncQueueMarks, &out.SyncQueueMarks
+		*out = make(map[string]uint64, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
+	if in.SyncRestarts != nil {
+		in, out := &in.SyncRestarts, &out.SyncRestarts
+		*out = make(map[string]uint64, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
 	if in.IdleSince != nil {
 		in, out := &in.IdleSince, &out.IdleSince
 		*out = (*in).DeepCopy()

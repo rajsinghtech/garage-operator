@@ -9863,6 +9863,22 @@
                       "description": "SyncErrorBaselines is the errors counter of each of the five\n\"<table> sync\" workers of the current node at the tables launch.",
                       "type": "object"
                     },
+                    "syncQueueMarks": {
+                      "additionalProperties": {
+                        "format": "int64",
+                        "type": "integer"
+                      },
+                      "description": "SyncQueueMarks is the queue length of each of the five \"<table> sync\"\nworkers, recorded on the first pass after the tables launch and again\nwhenever the queue halves or a new full sync starts.",
+                      "type": "object"
+                    },
+                    "syncRestarts": {
+                      "additionalProperties": {
+                        "format": "int64",
+                        "type": "integer"
+                      },
+                      "description": "SyncRestarts counts, per \"<table> sync\" worker, the new full syncs seen\nstarting after the first pass that followed the tables launch: a queue\nlonger than its mark. Garage starts the next full sync at once when one\noutlasted its anti-entropy interval, so such a worker is never idle;\nthe second new full sync shows that one started after the launch has\nfinished.",
+                      "type": "object"
+                    },
                     "tablesRecheckNodeIds": {
                       "description": "TablesRecheckNodeIDs are completed nodes whose table sync ran while a\npeer was down; each gets a tables-only pass once every node is up.",
                       "items": {

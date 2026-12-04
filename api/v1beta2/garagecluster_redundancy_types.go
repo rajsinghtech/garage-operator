@@ -280,6 +280,21 @@ type RedundancyProofEvidence struct {
 	// +optional
 	SyncErrorBaselines map[string]uint64 `json:"syncErrorBaselines,omitempty"`
 
+	// SyncQueueMarks is the queue length of each of the five "<table> sync"
+	// workers, recorded on the first pass after the tables launch and again
+	// whenever the queue halves or a new full sync starts.
+	// +optional
+	SyncQueueMarks map[string]uint64 `json:"syncQueueMarks,omitempty"`
+
+	// SyncRestarts counts, per "<table> sync" worker, the new full syncs seen
+	// starting after the first pass that followed the tables launch: a queue
+	// longer than its mark. Garage starts the next full sync at once when one
+	// outlasted its anti-entropy interval, so such a worker is never idle;
+	// the second new full sync shows that one started after the launch has
+	// finished.
+	// +optional
+	SyncRestarts map[string]uint64 `json:"syncRestarts,omitempty"`
+
 	// IdleSince is the first pass, after the tables launch, at which the
 	// current node's sync workers were idle and its metadata queues empty.
 	// +optional

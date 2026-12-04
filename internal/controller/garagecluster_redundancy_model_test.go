@@ -56,6 +56,9 @@ type redundancyGarage struct {
 	launchLog []string
 	// maxConcurrent is the most nodes with launched work running at once.
 	maxConcurrent int
+	// clock is the time of the last tick, the time of launches made before
+	// the next one.
+	clock time.Time
 }
 
 type redundancyGarageNode struct {
@@ -77,6 +80,15 @@ type redundancyGarageNode struct {
 	syncsDone, repairsDone int
 	// launchedSync marks a running sync that a tables repair started.
 	launchedSync bool
+	// backToBack mirrors a node whose full table sync outlasts Garage's
+	// anti-entropy interval (10 min for sharded tables): the next full sync
+	// starts as soon as one ends, so the sync workers never report idle, and
+	// a tables repair requested mid-pass only takes effect after that pass
+	// (../garage src/table/sync.rs, SyncWorker::wait_for_work).
+	backToBack bool
+	// passStart is when the running full sync started; doneStart is when
+	// the last finished one started.
+	passStart, doneStart time.Time
 	// owner is the cluster UID in the role's cluster-uid tag ("" for none).
 	owner string
 	// remote marks a node that runs at another site (not one of this
@@ -207,7 +219,11 @@ func (g *redundancyGarage) launch(nodeID, repairType string) error {
 	case "tables":
 		g.tablesLaunches[nodeID]++
 		g.launchLog = append(g.launchLog, shortID(nodeID)+":tables")
+		if node.backToBack && node.syncLeft > 0 {
+			break
+		}
 		node.syncLeft = g.syncTicks
+		node.passStart = g.clock
 		node.launchedSync = true
 		for _, table := range redundancyMetadataTables {
 			worker := node.worker(table + " sync")
@@ -234,6 +250,7 @@ func (g *redundancyGarage) launch(nodeID, repairType string) error {
 func (g *redundancyGarage) tick(now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.clock = now
 	for _, node := range g.nodes {
 		if !node.up {
 			continue
@@ -246,13 +263,25 @@ func (g *redundancyGarage) tick(now time.Time) {
 					peerDown = true
 				}
 			}
+			restarted := false
 			if node.syncLeft == 0 {
 				node.syncsDone++
 				node.launchedSync = false
+				node.doneStart = node.passStart
+				if node.backToBack {
+					node.syncLeft = max(g.syncTicks, 1)
+					node.passStart = now
+					restarted = true
+				}
 			}
 			for _, table := range redundancyMetadataTables {
 				worker := node.worker(table + " sync")
-				if node.syncLeft == 0 {
+				if restarted {
+					worker.QueueLength = ptr.To(uint64(128))
+					if peerDown {
+						worker.Errors++
+					}
+				} else if node.syncLeft == 0 {
 					worker.State = garage.WorkerState{State: "idle"}
 					worker.QueueLength = ptr.To(uint64(0))
 					if peerDown {
@@ -283,6 +312,7 @@ func (g *redundancyGarage) tick(now time.Time) {
 		if !node.startupSyncAt.IsZero() && !now.Before(node.startupSyncAt) {
 			node.startupSyncAt = time.Time{}
 			node.syncLeft = max(g.syncTicks, 1)
+			node.passStart = now
 			for _, table := range redundancyMetadataTables {
 				worker := node.worker(table + " sync")
 				worker.State = garage.WorkerState{State: "busy"}

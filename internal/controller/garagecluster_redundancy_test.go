@@ -514,6 +514,67 @@ func TestRedundancyGarageRestartWithIdenticalWorkersWaitsForStartupSync(t *testi
 	}
 }
 
+// A node whose full table sync outlasts Garage's anti-entropy interval starts
+// the next one at once, so its sync workers are never idle. Its tables stage
+// must still finish, and only once a full sync that started after the launch
+// has finished.
+func TestRedundancyBackToBackTableSyncsFinishTheTablesStage(t *testing.T) {
+	d := newRequestedDriver(t)
+	d.g.syncTicks = 4
+	for _, node := range d.g.nodes {
+		node.backToBack = true
+		node.syncLeft = d.g.syncTicks
+		node.passStart = d.now.Add(-time.Minute)
+		for _, table := range redundancyMetadataTables {
+			worker := node.worker(table + " sync")
+			worker.State = garage.WorkerState{State: "busy"}
+			worker.QueueLength = ptr.To(uint64(128))
+		}
+	}
+	launchedAt := map[string]time.Time{}
+	accepted := map[string]bool{}
+	d.runUntil(t, 400, func(r redundancyResult) bool {
+		for _, launch := range r.Launches {
+			if launch.RepairType == redundancyRepairTypeTables {
+				launchedAt[launch.NodeID] = d.now.Add(-d.step)
+			}
+		}
+		v := d.prev.Verification
+		if v != nil && v.Evidence != nil && v.Evidence.NodeStage == garagev1beta2.RedundancyNodeStageBlocks && !accepted[v.CurrentNodeID] {
+			accepted[v.CurrentNodeID] = true
+			node := d.g.node(v.CurrentNodeID)
+			if node.doneStart.Before(launchedAt[v.CurrentNodeID]) {
+				t.Fatalf("node %s tables accepted on a sync that started at %s, before the launch at %s",
+					shortID(node.id), node.doneStart, launchedAt[v.CurrentNodeID])
+			}
+		}
+		return verified(r)
+	})
+	if len(accepted) != 3 {
+		t.Fatalf("tables stage accepted on %d nodes, want 3", len(accepted))
+	}
+}
+
+// A full sync that reports errors with every peer up is not clean, even when
+// the next one starts at once; the tables repair is launched again.
+func TestRedundancyBackToBackTableSyncWithErrorsIsNotAccepted(t *testing.T) {
+	d := newRequestedDriver(t)
+	d.g.syncTicks = 4
+	node := d.g.nodes[0]
+	node.backToBack = true
+	d.pass() // launch on node 0
+	for i := 0; i < 3*d.g.syncTicks; i++ {
+		node.worker("version sync").Errors++
+		r := d.pass()
+		if d.prev.Verification.Evidence.NodeStage == garagev1beta2.RedundancyNodeStageBlocks {
+			t.Fatalf("tables accepted on pass %d despite sync errors: %s", i, r.Condition.Message)
+		}
+	}
+	if d.g.tablesLaunches[node.id] < 2 {
+		t.Fatalf("tables repair launched %d times, want a relaunch after the errored pass", d.g.tablesLaunches[node.id])
+	}
+}
+
 func TestRedundancyGarageRestartDuringBlocksRelaunchesThatNode(t *testing.T) {
 	d := newRequestedDriver(t)
 	d.g.repairTicks = 6
