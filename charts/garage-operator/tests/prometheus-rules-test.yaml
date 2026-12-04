@@ -33,7 +33,7 @@ tests:
               instance: garage-0
             exp_annotations:
               summary: "High RPC error rate on garage-0"
-              description: "More than 10% of RPC requests are failing on garage-0 for 10m."
+              description: "Garage node garage-0 has had more than 10% of its RPC requests failing for 10m."
 
   # Only timeouts are present. Binary + of the three rates would go empty
   # when the other families are missing.
@@ -53,7 +53,7 @@ tests:
               instance: garage-1
             exp_annotations:
               summary: "High RPC error rate on garage-1"
-              description: "More than 10% of RPC requests are failing on garage-1 for 10m."
+              description: "Garage node garage-1 has had more than 10% of its RPC requests failing for 10m."
 
   # Same colliding labels as the first case, but 6+6 errors/min vs 120
   # requests/min is 10% exactly, which is not > 0.1. Evaluation must
@@ -119,7 +119,7 @@ tests:
               instance: garage-0
             exp_annotations:
               summary: "Garage block resync errors on garage-0"
-              description: "3 blocks failed to resync on garage-0. Data integrity may be affected."
+              description: "Garage node garage-0 has 3 blocks that failed to resync. Data integrity may be affected."
       - eval_time: 29m
         alertname: GarageHighBlockResyncQueue
         exp_alerts: []
@@ -132,7 +132,7 @@ tests:
               instance: garage-0
             exp_annotations:
               summary: "Large block resync queue on garage-0"
-              description: "Block resync queue has 20000 items on garage-0 for 30m."
+              description: "Garage node garage-0 has 20000 items in its block resync queue for 30m."
 
   # garage_local_disk_* carry volume="data"|"metadata"; the ratio must match
   # per volume and fire only for the nearly full one.
@@ -241,9 +241,8 @@ tests:
           - exp_labels:
               severity: critical
               job: garage
-              instance: garage-0
             exp_annotations:
-              summary: "Garage cluster unhealthy on garage-0"
+              summary: "Garage cluster is unhealthy"
               description: "Garage cluster is reporting unhealthy status for at least 2m. Data may be unavailable."
       - eval_time: 2m
         alertname: GarageClusterUnavailable
@@ -251,9 +250,8 @@ tests:
           - exp_labels:
               severity: critical
               job: garage
-              instance: garage-0
             exp_annotations:
-              summary: "Garage cluster unavailable on garage-0"
+              summary: "Garage cluster is unavailable"
               description: "Garage cluster cannot serve requests (quorum lost) for at least 1m."
       - eval_time: 6m
         alertname: GarageStorageNodeDown
@@ -261,20 +259,18 @@ tests:
           - exp_labels:
               severity: warning
               job: garage
-              instance: garage-0
             exp_annotations:
-              summary: "Garage storage node(s) down on garage-0"
-              description: "Not all storage nodes are healthy."
+              summary: "Garage cluster has storage node(s) down"
+              description: "Garage cluster has 1 storage node(s) that are not healthy."
       - eval_time: 11m
         alertname: GaragePartitionsDegraded
         exp_alerts:
           - exp_labels:
               severity: warning
               job: garage
-              instance: garage-0
             exp_annotations:
-              summary: "Garage partitions degraded on garage-0"
-              description: "Not all replicas available for some partitions for at least 10m."
+              summary: "Garage cluster has degraded partitions"
+              description: "Garage cluster has 56 partitions without all replicas available for at least 10m."
 
   # Every node reports itself as connected (Garage's PeerConnState::Ourself
   # is up). Node "c" is running and scraped but partitioned from a and b; it
@@ -338,3 +334,943 @@ tests:
             exp_annotations:
               summary: "Garage layout node disconnected"
               description: "Node d has been disconnected from at least half of the Garage nodes that report on it for at least 3m."
+
+  # ---- per-node alerts name namespace/pod ----
+  # Series carry the labels the operator's ServiceMonitor produces (job from
+  # the Service's app.kubernetes.io/name, plus namespace, service, endpoint,
+  # container, pod and instance). garage-0 is just over each threshold,
+  # garage-1 sits exactly on it and garage-2 just under it.
+  - name: per-node alerts fire for one bad node of three, at the threshold and the for boundary
+    interval: 1m
+    input_series:
+      - series: 'up{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "0x40"
+      - series: 'up{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "1x40"
+      - series: 'up{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-2",instance="10.0.0.3:3903"}'
+        values: "1x40"
+      - series: 'block_resync_errored_blocks{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "1x40"
+      - series: 'block_resync_errored_blocks{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "0x40"
+      - series: 'block_resync_errored_blocks{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-2",instance="10.0.0.3:3903"}'
+        values: "0x40"
+      - series: 'block_resync_queue_length{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "10001x40"
+      - series: 'block_resync_queue_length{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "10000x40"
+      - series: 'block_resync_queue_length{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-2",instance="10.0.0.3:3903"}'
+        values: "9999x40"
+      - series: 'garage_local_disk_avail{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-0",instance="10.0.0.1:3903",volume="data"}'
+        values: "99x40"
+      - series: 'garage_local_disk_total{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-0",instance="10.0.0.1:3903",volume="data"}'
+        values: "1000x40"
+      - series: 'garage_local_disk_avail{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-1",instance="10.0.0.2:3903",volume="data"}'
+        values: "100x40"
+      - series: 'garage_local_disk_total{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-1",instance="10.0.0.2:3903",volume="data"}'
+        values: "1000x40"
+      - series: 'garage_local_disk_avail{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-2",instance="10.0.0.3:3903",volume="data"}'
+        values: "101x40"
+      - series: 'garage_local_disk_total{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-2",instance="10.0.0.3:3903",volume="data"}'
+        values: "1000x40"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: GarageNodeDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: GarageNodeDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: garage
+              namespace: garage
+              service: garage
+              endpoint: admin
+              container: garage
+              pod: garage-0
+              instance: "10.0.0.1:3903"
+            exp_annotations:
+              summary: "Garage node garage/garage-0 is down"
+              description: "Garage node garage/garage-0 has been unreachable for more than 5m."
+      - eval_time: 14m
+        alertname: GarageBlockResyncErrors
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: GarageBlockResyncErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: garage
+              namespace: garage
+              service: garage
+              endpoint: admin
+              container: garage
+              pod: garage-0
+              instance: "10.0.0.1:3903"
+            exp_annotations:
+              summary: "Garage block resync errors on garage/garage-0"
+              description: "Garage node garage/garage-0 has 1 blocks that failed to resync. Data integrity may be affected."
+      - eval_time: 29m
+        alertname: GarageHighBlockResyncQueue
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: GarageHighBlockResyncQueue
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: garage
+              namespace: garage
+              service: garage
+              endpoint: admin
+              container: garage
+              pod: garage-0
+              instance: "10.0.0.1:3903"
+            exp_annotations:
+              summary: "Large block resync queue on garage/garage-0"
+              description: "Garage node garage/garage-0 has 10001 items in its block resync queue for 30m."
+      - eval_time: 4m
+        alertname: GarageLowDiskSpace
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: GarageLowDiskSpace
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: garage
+              namespace: garage
+              service: garage
+              endpoint: admin
+              container: garage
+              pod: garage-0
+              instance: "10.0.0.1:3903"
+              volume: data
+            exp_annotations:
+              summary: "Low disk space on Garage node garage/garage-0"
+              description: "Garage node garage/garage-0 has less than 10% disk space remaining."
+
+  - name: per-node alerts fire once per bad node
+    interval: 1m
+    input_series:
+      - series: 'up{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "0x40"
+      - series: 'up{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "0x40"
+      - series: 'block_resync_errored_blocks{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "2x40"
+      - series: 'block_resync_errored_blocks{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "5x40"
+      - series: 'block_resync_queue_length{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "20000x40"
+      - series: 'block_resync_queue_length{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "30000x40"
+      - series: 'garage_local_disk_avail{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903",volume="metadata"}'
+        values: "5x40"
+      - series: 'garage_local_disk_total{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903",volume="metadata"}'
+        values: "100x40"
+      - series: 'garage_local_disk_avail{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903",volume="metadata"}'
+        values: "5x40"
+      - series: 'garage_local_disk_total{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903",volume="metadata"}'
+        values: "100x40"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: GarageNodeDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage, pod: garage-0, instance: "10.0.0.1:3903"}
+            exp_annotations:
+              summary: "Garage node garage/garage-0 is down"
+              description: "Garage node garage/garage-0 has been unreachable for more than 5m."
+          - exp_labels: {severity: critical, job: garage, namespace: garage, pod: garage-1, instance: "10.0.0.2:3903"}
+            exp_annotations:
+              summary: "Garage node garage/garage-1 is down"
+              description: "Garage node garage/garage-1 has been unreachable for more than 5m."
+      - eval_time: 30m
+        alertname: GarageBlockResyncErrors
+        exp_alerts:
+          - exp_labels: {severity: warning, job: garage, namespace: garage, pod: garage-0, instance: "10.0.0.1:3903"}
+            exp_annotations:
+              summary: "Garage block resync errors on garage/garage-0"
+              description: "Garage node garage/garage-0 has 2 blocks that failed to resync. Data integrity may be affected."
+          - exp_labels: {severity: warning, job: garage, namespace: garage, pod: garage-1, instance: "10.0.0.2:3903"}
+            exp_annotations:
+              summary: "Garage block resync errors on garage/garage-1"
+              description: "Garage node garage/garage-1 has 5 blocks that failed to resync. Data integrity may be affected."
+      - eval_time: 30m
+        alertname: GarageHighBlockResyncQueue
+        exp_alerts:
+          - exp_labels: {severity: warning, job: garage, namespace: garage, pod: garage-0, instance: "10.0.0.1:3903"}
+            exp_annotations:
+              summary: "Large block resync queue on garage/garage-0"
+              description: "Garage node garage/garage-0 has 20000 items in its block resync queue for 30m."
+          - exp_labels: {severity: warning, job: garage, namespace: garage, pod: garage-1, instance: "10.0.0.2:3903"}
+            exp_annotations:
+              summary: "Large block resync queue on garage/garage-1"
+              description: "Garage node garage/garage-1 has 30000 items in its block resync queue for 30m."
+      - eval_time: 30m
+        alertname: GarageLowDiskSpace
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage, pod: garage-0, instance: "10.0.0.1:3903", volume: metadata}
+            exp_annotations:
+              summary: "Low disk space on Garage node garage/garage-0"
+              description: "Garage node garage/garage-0 has less than 10% disk space remaining."
+          - exp_labels: {severity: critical, job: garage, namespace: garage, pod: garage-1, instance: "10.0.0.2:3903", volume: metadata}
+            exp_annotations:
+              summary: "Low disk space on Garage node garage/garage-1"
+              description: "Garage node garage/garage-1 has less than 10% disk space remaining."
+
+  # A scrape config that drops pod: the annotations fall back to instance.
+  - name: per-node alerts name the instance when there is no pod label
+    interval: 1m
+    input_series:
+      - series: 'up{job="garage",namespace="garage",instance="10.0.0.9:3903"}'
+        values: "0x40"
+      - series: 'block_resync_errored_blocks{job="garage",namespace="garage",instance="10.0.0.9:3903"}'
+        values: "4x40"
+      - series: 'block_resync_queue_length{job="garage",namespace="garage",instance="10.0.0.9:3903"}'
+        values: "12000x40"
+      - series: 'garage_local_disk_avail{job="garage",namespace="garage",instance="10.0.0.9:3903",volume="data"}'
+        values: "1x40"
+      - series: 'garage_local_disk_total{job="garage",namespace="garage",instance="10.0.0.9:3903",volume="data"}'
+        values: "100x40"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: GarageNodeDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage, instance: "10.0.0.9:3903"}
+            exp_annotations:
+              summary: "Garage node 10.0.0.9:3903 is down"
+              description: "Garage node 10.0.0.9:3903 has been unreachable for more than 5m."
+      - eval_time: 30m
+        alertname: GarageBlockResyncErrors
+        exp_alerts:
+          - exp_labels: {severity: warning, job: garage, namespace: garage, instance: "10.0.0.9:3903"}
+            exp_annotations:
+              summary: "Garage block resync errors on 10.0.0.9:3903"
+              description: "Garage node 10.0.0.9:3903 has 4 blocks that failed to resync. Data integrity may be affected."
+      - eval_time: 30m
+        alertname: GarageHighBlockResyncQueue
+        exp_alerts:
+          - exp_labels: {severity: warning, job: garage, namespace: garage, instance: "10.0.0.9:3903"}
+            exp_annotations:
+              summary: "Large block resync queue on 10.0.0.9:3903"
+              description: "Garage node 10.0.0.9:3903 has 12000 items in its block resync queue for 30m."
+      - eval_time: 30m
+        alertname: GarageLowDiskSpace
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage, instance: "10.0.0.9:3903", volume: data}
+            exp_annotations:
+              summary: "Low disk space on Garage node 10.0.0.9:3903"
+              description: "Garage node 10.0.0.9:3903 has less than 10% disk space remaining."
+
+  # A replaced pod is a new target: its old series go stale at 35m and the
+  # new ones start then. Namespace garage keeps the pod name with a new IP;
+  # garage-b gets a new pod name. The old alert resolves, the new one goes
+  # through its own `for`, and the two never fire at the same time.
+  - name: per-node alerts follow a replaced pod without duplicates
+    interval: 1m
+    input_series:
+      - series: 'up{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "0x34 stale"
+      - series: 'up{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.7:3903"}'
+        values: "_x35 0x40"
+      - series: 'up{job="garage",namespace="garage-b",pod="garage-storage-nshvx",instance="10.0.1.1:3903"}'
+        values: "0x34 stale"
+      - series: 'up{job="garage",namespace="garage-b",pod="garage-storage-g572c",instance="10.0.1.2:3903"}'
+        values: "_x35 0x40"
+      - series: 'block_resync_errored_blocks{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "2x34 stale"
+      - series: 'block_resync_errored_blocks{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.7:3903"}'
+        values: "_x35 2x40"
+      - series: 'block_resync_errored_blocks{job="garage",namespace="garage-b",pod="garage-storage-nshvx",instance="10.0.1.1:3903"}'
+        values: "2x34 stale"
+      - series: 'block_resync_errored_blocks{job="garage",namespace="garage-b",pod="garage-storage-g572c",instance="10.0.1.2:3903"}'
+        values: "_x35 2x40"
+      - series: 'block_resync_queue_length{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "20000x34 stale"
+      - series: 'block_resync_queue_length{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.7:3903"}'
+        values: "_x35 20000x40"
+      - series: 'block_resync_queue_length{job="garage",namespace="garage-b",pod="garage-storage-nshvx",instance="10.0.1.1:3903"}'
+        values: "20000x34 stale"
+      - series: 'block_resync_queue_length{job="garage",namespace="garage-b",pod="garage-storage-g572c",instance="10.0.1.2:3903"}'
+        values: "_x35 20000x40"
+      - series: 'garage_local_disk_avail{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903",volume="data"}'
+        values: "5x34 stale"
+      - series: 'garage_local_disk_total{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903",volume="data"}'
+        values: "100x34 stale"
+      - series: 'garage_local_disk_avail{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.7:3903",volume="data"}'
+        values: "_x35 5x40"
+      - series: 'garage_local_disk_total{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.7:3903",volume="data"}'
+        values: "_x35 100x40"
+      - series: 'garage_local_disk_avail{job="garage",namespace="garage-b",pod="garage-storage-nshvx",instance="10.0.1.1:3903",volume="data"}'
+        values: "5x34 stale"
+      - series: 'garage_local_disk_total{job="garage",namespace="garage-b",pod="garage-storage-nshvx",instance="10.0.1.1:3903",volume="data"}'
+        values: "100x34 stale"
+      - series: 'garage_local_disk_avail{job="garage",namespace="garage-b",pod="garage-storage-g572c",instance="10.0.1.2:3903",volume="data"}'
+        values: "_x35 5x40"
+      - series: 'garage_local_disk_total{job="garage",namespace="garage-b",pod="garage-storage-g572c",instance="10.0.1.2:3903",volume="data"}'
+        values: "_x35 100x40"
+    alert_rule_test:
+      - eval_time: 34m
+        alertname: GarageNodeDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage, pod: garage-0, instance: "10.0.0.1:3903"}
+            exp_annotations:
+              summary: "Garage node garage/garage-0 is down"
+              description: "Garage node garage/garage-0 has been unreachable for more than 5m."
+          - exp_labels: {severity: critical, job: garage, namespace: garage-b, pod: garage-storage-nshvx, instance: "10.0.1.1:3903"}
+            exp_annotations:
+              summary: "Garage node garage-b/garage-storage-nshvx is down"
+              description: "Garage node garage-b/garage-storage-nshvx has been unreachable for more than 5m."
+      - eval_time: 34m
+        alertname: GarageBlockResyncErrors
+        exp_alerts:
+          - exp_labels: {severity: warning, job: garage, namespace: garage, pod: garage-0, instance: "10.0.0.1:3903"}
+            exp_annotations:
+              summary: "Garage block resync errors on garage/garage-0"
+              description: "Garage node garage/garage-0 has 2 blocks that failed to resync. Data integrity may be affected."
+          - exp_labels: {severity: warning, job: garage, namespace: garage-b, pod: garage-storage-nshvx, instance: "10.0.1.1:3903"}
+            exp_annotations:
+              summary: "Garage block resync errors on garage-b/garage-storage-nshvx"
+              description: "Garage node garage-b/garage-storage-nshvx has 2 blocks that failed to resync. Data integrity may be affected."
+      - eval_time: 34m
+        alertname: GarageHighBlockResyncQueue
+        exp_alerts:
+          - exp_labels: {severity: warning, job: garage, namespace: garage, pod: garage-0, instance: "10.0.0.1:3903"}
+            exp_annotations:
+              summary: "Large block resync queue on garage/garage-0"
+              description: "Garage node garage/garage-0 has 20000 items in its block resync queue for 30m."
+          - exp_labels: {severity: warning, job: garage, namespace: garage-b, pod: garage-storage-nshvx, instance: "10.0.1.1:3903"}
+            exp_annotations:
+              summary: "Large block resync queue on garage-b/garage-storage-nshvx"
+              description: "Garage node garage-b/garage-storage-nshvx has 20000 items in its block resync queue for 30m."
+      - eval_time: 34m
+        alertname: GarageLowDiskSpace
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage, pod: garage-0, instance: "10.0.0.1:3903", volume: data}
+            exp_annotations:
+              summary: "Low disk space on Garage node garage/garage-0"
+              description: "Garage node garage/garage-0 has less than 10% disk space remaining."
+          - exp_labels: {severity: critical, job: garage, namespace: garage-b, pod: garage-storage-nshvx, instance: "10.0.1.1:3903", volume: data}
+            exp_annotations:
+              summary: "Low disk space on Garage node garage-b/garage-storage-nshvx"
+              description: "Garage node garage-b/garage-storage-nshvx has less than 10% disk space remaining."
+      - eval_time: 36m
+        alertname: GarageNodeDown
+        exp_alerts: []
+      - eval_time: 36m
+        alertname: GarageBlockResyncErrors
+        exp_alerts: []
+      - eval_time: 36m
+        alertname: GarageHighBlockResyncQueue
+        exp_alerts: []
+      - eval_time: 36m
+        alertname: GarageLowDiskSpace
+        exp_alerts: []
+      - eval_time: 39m
+        alertname: GarageNodeDown
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: GarageNodeDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage, pod: garage-0, instance: "10.0.0.7:3903"}
+            exp_annotations:
+              summary: "Garage node garage/garage-0 is down"
+              description: "Garage node garage/garage-0 has been unreachable for more than 5m."
+          - exp_labels: {severity: critical, job: garage, namespace: garage-b, pod: garage-storage-g572c, instance: "10.0.1.2:3903"}
+            exp_annotations:
+              summary: "Garage node garage-b/garage-storage-g572c is down"
+              description: "Garage node garage-b/garage-storage-g572c has been unreachable for more than 5m."
+      - eval_time: 40m
+        alertname: GarageLowDiskSpace
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage, pod: garage-0, instance: "10.0.0.7:3903", volume: data}
+            exp_annotations:
+              summary: "Low disk space on Garage node garage/garage-0"
+              description: "Garage node garage/garage-0 has less than 10% disk space remaining."
+          - exp_labels: {severity: critical, job: garage, namespace: garage-b, pod: garage-storage-g572c, instance: "10.0.1.2:3903", volume: data}
+            exp_annotations:
+              summary: "Low disk space on Garage node garage-b/garage-storage-g572c"
+              description: "Garage node garage-b/garage-storage-g572c has less than 10% disk space remaining."
+      - eval_time: 49m
+        alertname: GarageBlockResyncErrors
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: GarageBlockResyncErrors
+        exp_alerts:
+          - exp_labels: {severity: warning, job: garage, namespace: garage, pod: garage-0, instance: "10.0.0.7:3903"}
+            exp_annotations:
+              summary: "Garage block resync errors on garage/garage-0"
+              description: "Garage node garage/garage-0 has 2 blocks that failed to resync. Data integrity may be affected."
+          - exp_labels: {severity: warning, job: garage, namespace: garage-b, pod: garage-storage-g572c, instance: "10.0.1.2:3903"}
+            exp_annotations:
+              summary: "Garage block resync errors on garage-b/garage-storage-g572c"
+              description: "Garage node garage-b/garage-storage-g572c has 2 blocks that failed to resync. Data integrity may be affected."
+      - eval_time: 64m
+        alertname: GarageHighBlockResyncQueue
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: GarageHighBlockResyncQueue
+        exp_alerts:
+          - exp_labels: {severity: warning, job: garage, namespace: garage, pod: garage-0, instance: "10.0.0.7:3903"}
+            exp_annotations:
+              summary: "Large block resync queue on garage/garage-0"
+              description: "Garage node garage/garage-0 has 20000 items in its block resync queue for 30m."
+          - exp_labels: {severity: warning, job: garage, namespace: garage-b, pod: garage-storage-g572c, instance: "10.0.1.2:3903"}
+            exp_annotations:
+              summary: "Large block resync queue on garage-b/garage-storage-g572c"
+              description: "Garage node garage-b/garage-storage-g572c has 20000 items in its block resync queue for 30m."
+
+  # ---- GarageHighRPCErrorRate keeps namespace and pod ----
+  # garage-0 has several series per family (rpc_endpoint, from, to) and two
+  # families with identical labels, the #641 collision: 14 errors/min of 120
+  # requests/min is 11.7%. Losing either colliding family would leave 8.3%.
+  # garage-1 is at 5%.
+  - name: high RPC error rate names the pod of the one bad node
+    interval: 1m
+    input_series:
+      - series: 'rpc_netapp_error_counter{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-0",instance="10.0.0.1:3903",rpc_endpoint="/table",from="a",to="b"}'
+        values: "0+4x20"
+      - series: 'rpc_garage_error_counter{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-0",instance="10.0.0.1:3903",rpc_endpoint="/table",from="a",to="b"}'
+        values: "0+4x20"
+      - series: 'rpc_request_counter{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-0",instance="10.0.0.1:3903",rpc_endpoint="/table",from="a",to="b"}'
+        values: "0+60x20"
+      - series: 'rpc_timeout_counter{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-0",instance="10.0.0.1:3903",rpc_endpoint="/block",from="a",to="c"}'
+        values: "0+6x20"
+      - series: 'rpc_request_counter{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-0",instance="10.0.0.1:3903",rpc_endpoint="/block",from="a",to="c"}'
+        values: "0+60x20"
+      - series: 'rpc_netapp_error_counter{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-1",instance="10.0.0.2:3903",rpc_endpoint="/table",from="b",to="a"}'
+        values: "0+6x20"
+      - series: 'rpc_request_counter{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-1",instance="10.0.0.2:3903",rpc_endpoint="/table",from="b",to="a"}'
+        values: "0+60x20"
+      - series: 'rpc_request_counter{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-1",instance="10.0.0.2:3903",rpc_endpoint="/block",from="b",to="c"}'
+        values: "0+60x20"
+    alert_rule_test:
+      # The rate exists from 1m (two samples), so the 10m `for` ends at 11m.
+      - eval_time: 10m
+        alertname: GarageHighRPCErrorRate
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: GarageHighRPCErrorRate
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: garage, pod: garage-0, instance: "10.0.0.1:3903"}
+            exp_annotations:
+              summary: "High RPC error rate on garage/garage-0"
+              description: "Garage node garage/garage-0 has had more than 10% of its RPC requests failing for 10m."
+
+  - name: high RPC error rate fires once per bad node
+    interval: 1m
+    input_series:
+      - series: 'rpc_netapp_error_counter{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903",rpc_endpoint="/table",from="a",to="b"}'
+        values: "0+12x20"
+      - series: 'rpc_request_counter{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903",rpc_endpoint="/table",from="a",to="b"}'
+        values: "0+60x20"
+      - series: 'rpc_garage_error_counter{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903",rpc_endpoint="/table",from="b",to="a"}'
+        values: "0+12x20"
+      - series: 'rpc_request_counter{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903",rpc_endpoint="/table",from="b",to="a"}'
+        values: "0+60x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: GarageHighRPCErrorRate
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: garage, pod: garage-0, instance: "10.0.0.1:3903"}
+            exp_annotations:
+              summary: "High RPC error rate on garage/garage-0"
+              description: "Garage node garage/garage-0 has had more than 10% of its RPC requests failing for 10m."
+          - exp_labels: {severity: warning, namespace: garage, pod: garage-1, instance: "10.0.0.2:3903"}
+            exp_annotations:
+              summary: "High RPC error rate on garage/garage-1"
+              description: "Garage node garage/garage-1 has had more than 10% of its RPC requests failing for 10m."
+
+  # 61 and 59 errors per 600 requests: just above and just below 10%
+  # (exactly 10% is the "RPC error rate at the threshold" case above).
+  - name: high RPC error rate just above and just below the threshold
+    interval: 1m
+    input_series:
+      - series: 'rpc_netapp_error_counter{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903",rpc_endpoint="/table",from="a",to="b"}'
+        values: "0+61x20"
+      - series: 'rpc_request_counter{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903",rpc_endpoint="/table",from="a",to="b"}'
+        values: "0+600x20"
+      - series: 'rpc_netapp_error_counter{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903",rpc_endpoint="/table",from="b",to="a"}'
+        values: "0+59x20"
+      - series: 'rpc_request_counter{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903",rpc_endpoint="/table",from="b",to="a"}'
+        values: "0+600x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: GarageHighRPCErrorRate
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: garage, pod: garage-0, instance: "10.0.0.1:3903"}
+            exp_annotations:
+              summary: "High RPC error rate on garage/garage-0"
+              description: "Garage node garage/garage-0 has had more than 10% of its RPC requests failing for 10m."
+
+  - name: high RPC error rate names the instance when there is no pod label
+    interval: 1m
+    input_series:
+      - series: 'rpc_timeout_counter{job="garage",namespace="garage",instance="10.0.0.9:3903",rpc_endpoint="/table",from="a",to="b"}'
+        values: "0+12x20"
+      - series: 'rpc_request_counter{job="garage",namespace="garage",instance="10.0.0.9:3903",rpc_endpoint="/table",from="a",to="b"}'
+        values: "0+60x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: GarageHighRPCErrorRate
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: garage, instance: "10.0.0.9:3903"}
+            exp_annotations:
+              summary: "High RPC error rate on 10.0.0.9:3903"
+              description: "Garage node 10.0.0.9:3903 has had more than 10% of its RPC requests failing for 10m."
+
+  # Garage restarts in the same container at 9m: every counter drops to 0.
+  # rate() absorbs the reset, so garage-0 (20%) keeps firing without a new
+  # `for` and garage-1 (5%) never fires.
+  - name: high RPC error rate across a counter reset
+    interval: 1m
+    input_series:
+      - series: 'rpc_netapp_error_counter{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903",rpc_endpoint="/table",from="a",to="b"}'
+        values: "0+12x8 0+12x12"
+      - series: 'rpc_request_counter{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903",rpc_endpoint="/table",from="a",to="b"}'
+        values: "0+60x8 0+60x12"
+      - series: 'rpc_netapp_error_counter{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903",rpc_endpoint="/table",from="b",to="a"}'
+        values: "0+3x8 0+3x12"
+      - series: 'rpc_request_counter{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903",rpc_endpoint="/table",from="b",to="a"}'
+        values: "0+60x8 0+60x12"
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: GarageHighRPCErrorRate
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: garage, pod: garage-0, instance: "10.0.0.1:3903"}
+            exp_annotations:
+              summary: "High RPC error rate on garage/garage-0"
+              description: "Garage node garage/garage-0 has had more than 10% of its RPC requests failing for 10m."
+      - eval_time: 15m
+        alertname: GarageHighRPCErrorRate
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: garage, pod: garage-0, instance: "10.0.0.1:3903"}
+            exp_annotations:
+              summary: "High RPC error rate on garage/garage-0"
+              description: "Garage node garage/garage-0 has had more than 10% of its RPC requests failing for 10m."
+
+  # garage-0 has errors but no request counter, garage-1 requests but no
+  # error counter: neither evaluates to a ratio, nothing fires.
+  - name: high RPC error rate with missing series does not fire
+    interval: 1m
+    input_series:
+      - series: 'rpc_netapp_error_counter{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903",rpc_endpoint="/table",from="a",to="b"}'
+        values: "0+12x20"
+      - series: 'rpc_request_counter{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903",rpc_endpoint="/table",from="b",to="a"}'
+        values: "0+60x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: GarageHighRPCErrorRate
+        exp_alerts: []
+
+  # Replaced pods (same name with a new IP in garage, a new name in
+  # garage-b): the old series go stale at 16m and the new ones start then.
+  # The old rate lasts while its samples are in the 5m window (to 18m),
+  # the new one fires after its own 10m (27m); never both at once.
+  - name: high RPC error rate follows a replaced pod without duplicates
+    interval: 1m
+    input_series:
+      - series: 'rpc_netapp_error_counter{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903",rpc_endpoint="/table",from="a",to="b"}'
+        values: "0+12x15 stale"
+      - series: 'rpc_request_counter{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903",rpc_endpoint="/table",from="a",to="b"}'
+        values: "0+60x15 stale"
+      - series: 'rpc_netapp_error_counter{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.7:3903",rpc_endpoint="/table",from="a",to="b"}'
+        values: "_x16 0+12x20"
+      - series: 'rpc_request_counter{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.7:3903",rpc_endpoint="/table",from="a",to="b"}'
+        values: "_x16 0+60x20"
+      - series: 'rpc_netapp_error_counter{job="garage",namespace="garage-b",pod="garage-storage-nshvx",instance="10.0.1.1:3903",rpc_endpoint="/table",from="c",to="d"}'
+        values: "0+12x15 stale"
+      - series: 'rpc_request_counter{job="garage",namespace="garage-b",pod="garage-storage-nshvx",instance="10.0.1.1:3903",rpc_endpoint="/table",from="c",to="d"}'
+        values: "0+60x15 stale"
+      - series: 'rpc_netapp_error_counter{job="garage",namespace="garage-b",pod="garage-storage-g572c",instance="10.0.1.2:3903",rpc_endpoint="/table",from="c",to="d"}'
+        values: "_x16 0+12x20"
+      - series: 'rpc_request_counter{job="garage",namespace="garage-b",pod="garage-storage-g572c",instance="10.0.1.2:3903",rpc_endpoint="/table",from="c",to="d"}'
+        values: "_x16 0+60x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: GarageHighRPCErrorRate
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: garage, pod: garage-0, instance: "10.0.0.1:3903"}
+            exp_annotations:
+              summary: "High RPC error rate on garage/garage-0"
+              description: "Garage node garage/garage-0 has had more than 10% of its RPC requests failing for 10m."
+          - exp_labels: {severity: warning, namespace: garage-b, pod: garage-storage-nshvx, instance: "10.0.1.1:3903"}
+            exp_annotations:
+              summary: "High RPC error rate on garage-b/garage-storage-nshvx"
+              description: "Garage node garage-b/garage-storage-nshvx has had more than 10% of its RPC requests failing for 10m."
+      - eval_time: 18m
+        alertname: GarageHighRPCErrorRate
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: garage, pod: garage-0, instance: "10.0.0.1:3903"}
+            exp_annotations:
+              summary: "High RPC error rate on garage/garage-0"
+              description: "Garage node garage/garage-0 has had more than 10% of its RPC requests failing for 10m."
+          - exp_labels: {severity: warning, namespace: garage-b, pod: garage-storage-nshvx, instance: "10.0.1.1:3903"}
+            exp_annotations:
+              summary: "High RPC error rate on garage-b/garage-storage-nshvx"
+              description: "Garage node garage-b/garage-storage-nshvx has had more than 10% of its RPC requests failing for 10m."
+      - eval_time: 19m
+        alertname: GarageHighRPCErrorRate
+        exp_alerts: []
+      - eval_time: 26m
+        alertname: GarageHighRPCErrorRate
+        exp_alerts: []
+      - eval_time: 27m
+        alertname: GarageHighRPCErrorRate
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: garage, pod: garage-0, instance: "10.0.0.7:3903"}
+            exp_annotations:
+              summary: "High RPC error rate on garage/garage-0"
+              description: "Garage node garage/garage-0 has had more than 10% of its RPC requests failing for 10m."
+          - exp_labels: {severity: warning, namespace: garage-b, pod: garage-storage-g572c, instance: "10.0.1.2:3903"}
+            exp_annotations:
+              summary: "High RPC error rate on garage-b/garage-storage-g572c"
+              description: "Garage node garage-b/garage-storage-g572c has had more than 10% of its RPC requests failing for 10m."
+
+  # ---- cluster-wide alerts fire once per Garage cluster ----
+  # Every node reports the same cluster gauges. The rules aggregate by
+  # namespace (the GarageCluster's namespace, as in the bundled dashboard)
+  # and job, taking the worst report: min of cluster_healthy and
+  # cluster_available, max of the storage-node and partition shortfall.
+  # A unified cluster is scraped through two Services (garage and
+  # garage-gateway); its three nodes still give one alert.
+  - name: cluster alerts fire once for three nodes reporting the same problem
+    interval: 1m
+    input_series:
+      - series: 'cluster_healthy{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "0x15"
+      - series: 'cluster_healthy{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "0x15"
+      - series: 'cluster_healthy{job="garage",namespace="garage",service="garage-gateway",endpoint="admin",container="garage",pod="garage-gateway-0",instance="10.0.0.4:3903"}'
+        values: "0x15"
+      - series: 'cluster_available{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "0x15"
+      - series: 'cluster_available{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "0x15"
+      - series: 'cluster_available{job="garage",namespace="garage",service="garage-gateway",endpoint="admin",container="garage",pod="garage-gateway-0",instance="10.0.0.4:3903"}'
+        values: "0x15"
+      - series: 'cluster_storage_nodes{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "3x15"
+      - series: 'cluster_storage_nodes_ok{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "2x15"
+      - series: 'cluster_storage_nodes{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "3x15"
+      - series: 'cluster_storage_nodes_ok{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "2x15"
+      - series: 'cluster_storage_nodes{job="garage",namespace="garage",service="garage-gateway",endpoint="admin",container="garage",pod="garage-gateway-0",instance="10.0.0.4:3903"}'
+        values: "3x15"
+      - series: 'cluster_storage_nodes_ok{job="garage",namespace="garage",service="garage-gateway",endpoint="admin",container="garage",pod="garage-gateway-0",instance="10.0.0.4:3903"}'
+        values: "2x15"
+      - series: 'cluster_partitions{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "256x15"
+      - series: 'cluster_partitions_all_ok{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "250x15"
+      - series: 'cluster_partitions{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "256x15"
+      - series: 'cluster_partitions_all_ok{job="garage",namespace="garage",service="garage",endpoint="admin",container="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "250x15"
+      - series: 'cluster_partitions{job="garage",namespace="garage",service="garage-gateway",endpoint="admin",container="garage",pod="garage-gateway-0",instance="10.0.0.4:3903"}'
+        values: "256x15"
+      - series: 'cluster_partitions_all_ok{job="garage",namespace="garage",service="garage-gateway",endpoint="admin",container="garage",pod="garage-gateway-0",instance="10.0.0.4:3903"}'
+        values: "250x15"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: GarageClusterUnhealthy
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: GarageClusterUnhealthy
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage is unhealthy"
+              description: "Garage cluster in namespace garage is reporting unhealthy status for at least 2m. Data may be unavailable."
+      - eval_time: 0m
+        alertname: GarageClusterUnavailable
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: GarageClusterUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage is unavailable"
+              description: "Garage cluster in namespace garage cannot serve requests (quorum lost) for at least 1m."
+      - eval_time: 4m
+        alertname: GarageStorageNodeDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: GarageStorageNodeDown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: garage, namespace: garage}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage has storage node(s) down"
+              description: "Garage cluster in namespace garage has 1 storage node(s) that are not healthy."
+      - eval_time: 9m
+        alertname: GaragePartitionsDegraded
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: GaragePartitionsDegraded
+        exp_alerts:
+          - exp_labels: {severity: warning, job: garage, namespace: garage}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage has degraded partitions"
+              description: "Garage cluster in namespace garage has 6 partitions without all replicas available for at least 10m."
+
+  # garage-a is healthy, with every gauge exactly on the healthy side
+  # (1, storage nodes 3 of 3, partitions 256 of 256); garage-b is not.
+  - name: cluster alerts name only the affected Garage cluster
+    interval: 1m
+    input_series:
+      - series: 'cluster_healthy{job="garage",namespace="garage-a",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "1x15"
+      - series: 'cluster_healthy{job="garage",namespace="garage-a",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "1x15"
+      - series: 'cluster_healthy{job="garage",namespace="garage-b",pod="garage-0",instance="10.0.1.1:3903"}'
+        values: "0x15"
+      - series: 'cluster_healthy{job="garage",namespace="garage-b",pod="garage-1",instance="10.0.1.2:3903"}'
+        values: "0x15"
+      - series: 'cluster_available{job="garage",namespace="garage-a",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "1x15"
+      - series: 'cluster_available{job="garage",namespace="garage-a",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "1x15"
+      - series: 'cluster_available{job="garage",namespace="garage-b",pod="garage-0",instance="10.0.1.1:3903"}'
+        values: "0x15"
+      - series: 'cluster_available{job="garage",namespace="garage-b",pod="garage-1",instance="10.0.1.2:3903"}'
+        values: "0x15"
+      - series: 'cluster_storage_nodes{job="garage",namespace="garage-a",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "3x15"
+      - series: 'cluster_storage_nodes_ok{job="garage",namespace="garage-a",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "3x15"
+      - series: 'cluster_storage_nodes{job="garage",namespace="garage-a",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "3x15"
+      - series: 'cluster_storage_nodes_ok{job="garage",namespace="garage-a",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "3x15"
+      - series: 'cluster_storage_nodes{job="garage",namespace="garage-b",pod="garage-0",instance="10.0.1.1:3903"}'
+        values: "3x15"
+      - series: 'cluster_storage_nodes_ok{job="garage",namespace="garage-b",pod="garage-0",instance="10.0.1.1:3903"}'
+        values: "1x15"
+      - series: 'cluster_storage_nodes{job="garage",namespace="garage-b",pod="garage-1",instance="10.0.1.2:3903"}'
+        values: "3x15"
+      - series: 'cluster_storage_nodes_ok{job="garage",namespace="garage-b",pod="garage-1",instance="10.0.1.2:3903"}'
+        values: "1x15"
+      - series: 'cluster_partitions{job="garage",namespace="garage-a",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "256x15"
+      - series: 'cluster_partitions_all_ok{job="garage",namespace="garage-a",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "256x15"
+      - series: 'cluster_partitions{job="garage",namespace="garage-a",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "256x15"
+      - series: 'cluster_partitions_all_ok{job="garage",namespace="garage-a",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "256x15"
+      - series: 'cluster_partitions{job="garage",namespace="garage-b",pod="garage-0",instance="10.0.1.1:3903"}'
+        values: "256x15"
+      - series: 'cluster_partitions_all_ok{job="garage",namespace="garage-b",pod="garage-0",instance="10.0.1.1:3903"}'
+        values: "255x15"
+      - series: 'cluster_partitions{job="garage",namespace="garage-b",pod="garage-1",instance="10.0.1.2:3903"}'
+        values: "256x15"
+      - series: 'cluster_partitions_all_ok{job="garage",namespace="garage-b",pod="garage-1",instance="10.0.1.2:3903"}'
+        values: "255x15"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: GarageClusterUnhealthy
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage-b}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage-b is unhealthy"
+              description: "Garage cluster in namespace garage-b is reporting unhealthy status for at least 2m. Data may be unavailable."
+      - eval_time: 12m
+        alertname: GarageClusterUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage-b}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage-b is unavailable"
+              description: "Garage cluster in namespace garage-b cannot serve requests (quorum lost) for at least 1m."
+      - eval_time: 12m
+        alertname: GarageStorageNodeDown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: garage, namespace: garage-b}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage-b has storage node(s) down"
+              description: "Garage cluster in namespace garage-b has 2 storage node(s) that are not healthy."
+      - eval_time: 12m
+        alertname: GaragePartitionsDegraded
+        exp_alerts:
+          - exp_labels: {severity: warning, job: garage, namespace: garage-b}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage-b has degraded partitions"
+              description: "Garage cluster in namespace garage-b has 1 partitions without all replicas available for at least 10m."
+
+  # Nodes disagree (one node's view, or a scrape that lags): the worst
+  # report wins, as each node's own report alerted before. garage-0 alone
+  # reports unhealthy/unavailable; the storage-node shortfall is 1, 0 and 2
+  # (value 2); only garage-1 sees degraded partitions.
+  - name: cluster alerts fire on the worst report when nodes disagree
+    interval: 1m
+    input_series:
+      - series: 'cluster_healthy{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "0x15"
+      - series: 'cluster_healthy{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "1x15"
+      - series: 'cluster_healthy{job="garage",namespace="garage",pod="garage-2",instance="10.0.0.3:3903"}'
+        values: "1x15"
+      - series: 'cluster_available{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "0x15"
+      - series: 'cluster_available{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "1x15"
+      - series: 'cluster_available{job="garage",namespace="garage",pod="garage-2",instance="10.0.0.3:3903"}'
+        values: "1x15"
+      - series: 'cluster_storage_nodes{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "3x15"
+      - series: 'cluster_storage_nodes_ok{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "2x15"
+      - series: 'cluster_storage_nodes{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "3x15"
+      - series: 'cluster_storage_nodes_ok{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "3x15"
+      - series: 'cluster_storage_nodes{job="garage",namespace="garage",pod="garage-2",instance="10.0.0.3:3903"}'
+        values: "3x15"
+      - series: 'cluster_storage_nodes_ok{job="garage",namespace="garage",pod="garage-2",instance="10.0.0.3:3903"}'
+        values: "1x15"
+      - series: 'cluster_partitions{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "256x15"
+      - series: 'cluster_partitions_all_ok{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "256x15"
+      - series: 'cluster_partitions{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "256x15"
+      - series: 'cluster_partitions_all_ok{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "200x15"
+      - series: 'cluster_partitions{job="garage",namespace="garage",pod="garage-2",instance="10.0.0.3:3903"}'
+        values: "256x15"
+      - series: 'cluster_partitions_all_ok{job="garage",namespace="garage",pod="garage-2",instance="10.0.0.3:3903"}'
+        values: "256x15"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: GarageClusterUnhealthy
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage is unhealthy"
+              description: "Garage cluster in namespace garage is reporting unhealthy status for at least 2m. Data may be unavailable."
+      - eval_time: 12m
+        alertname: GarageClusterUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage is unavailable"
+              description: "Garage cluster in namespace garage cannot serve requests (quorum lost) for at least 1m."
+      - eval_time: 12m
+        alertname: GarageStorageNodeDown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: garage, namespace: garage}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage has storage node(s) down"
+              description: "Garage cluster in namespace garage has 2 storage node(s) that are not healthy."
+      - eval_time: 12m
+        alertname: GaragePartitionsDegraded
+        exp_alerts:
+          - exp_labels: {severity: warning, job: garage, namespace: garage}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage has degraded partitions"
+              description: "Garage cluster in namespace garage has 56 partitions without all replicas available for at least 10m."
+
+  # Targets that are down export nothing. In garage-a, garage-2 is not
+  # scraped and garage-1 lacks cluster_storage_nodes_ok; the nodes that do
+  # report still alert. In garage-b only a healthy node is scraped: no alert.
+  - name: cluster alerts evaluate the nodes that are still scraped
+    interval: 1m
+    input_series:
+      - series: 'cluster_healthy{job="garage",namespace="garage-a",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "0x15"
+      - series: 'cluster_healthy{job="garage",namespace="garage-a",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "0x15"
+      - series: 'cluster_healthy{job="garage",namespace="garage-b",pod="garage-0",instance="10.0.1.1:3903"}'
+        values: "1x15"
+      - series: 'cluster_available{job="garage",namespace="garage-a",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "0x15"
+      - series: 'cluster_available{job="garage",namespace="garage-a",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "0x15"
+      - series: 'cluster_available{job="garage",namespace="garage-b",pod="garage-0",instance="10.0.1.1:3903"}'
+        values: "1x15"
+      - series: 'cluster_storage_nodes{job="garage",namespace="garage-a",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "3x15"
+      - series: 'cluster_storage_nodes_ok{job="garage",namespace="garage-a",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "2x15"
+      - series: 'cluster_storage_nodes{job="garage",namespace="garage-a",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "3x15"
+      - series: 'cluster_storage_nodes{job="garage",namespace="garage-b",pod="garage-0",instance="10.0.1.1:3903"}'
+        values: "3x15"
+      - series: 'cluster_storage_nodes_ok{job="garage",namespace="garage-b",pod="garage-0",instance="10.0.1.1:3903"}'
+        values: "3x15"
+      - series: 'cluster_partitions{job="garage",namespace="garage-a",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "256x15"
+      - series: 'cluster_partitions_all_ok{job="garage",namespace="garage-a",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "128x15"
+      - series: 'cluster_partitions{job="garage",namespace="garage-a",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "256x15"
+      - series: 'cluster_partitions_all_ok{job="garage",namespace="garage-a",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "128x15"
+      - series: 'cluster_partitions{job="garage",namespace="garage-b",pod="garage-0",instance="10.0.1.1:3903"}'
+        values: "256x15"
+      - series: 'cluster_partitions_all_ok{job="garage",namespace="garage-b",pod="garage-0",instance="10.0.1.1:3903"}'
+        values: "256x15"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: GarageClusterUnhealthy
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage-a}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage-a is unhealthy"
+              description: "Garage cluster in namespace garage-a is reporting unhealthy status for at least 2m. Data may be unavailable."
+      - eval_time: 12m
+        alertname: GarageClusterUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage-a}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage-a is unavailable"
+              description: "Garage cluster in namespace garage-a cannot serve requests (quorum lost) for at least 1m."
+      - eval_time: 12m
+        alertname: GarageStorageNodeDown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: garage, namespace: garage-a}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage-a has storage node(s) down"
+              description: "Garage cluster in namespace garage-a has 1 storage node(s) that are not healthy."
+      - eval_time: 12m
+        alertname: GaragePartitionsDegraded
+        exp_alerts:
+          - exp_labels: {severity: warning, job: garage, namespace: garage-a}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage-a has degraded partitions"
+              description: "Garage cluster in namespace garage-a has 128 partitions without all replicas available for at least 10m."
+
+  # The only node reporting unhealthy is replaced at 4m (same pod name, new
+  # IP). The cluster alert has no pod or instance label, so it keeps firing
+  # instead of starting a new `for`.
+  - name: cluster alert keeps firing across a pod replacement
+    interval: 1m
+    input_series:
+      - series: 'cluster_healthy{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.1:3903"}'
+        values: "0x3 stale"
+      - series: 'cluster_healthy{job="garage",namespace="garage",pod="garage-0",instance="10.0.0.7:3903"}'
+        values: "_x4 0x10"
+      - series: 'cluster_healthy{job="garage",namespace="garage",pod="garage-1",instance="10.0.0.2:3903"}'
+        values: "1x14"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: GarageClusterUnhealthy
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage is unhealthy"
+              description: "Garage cluster in namespace garage is reporting unhealthy status for at least 2m. Data may be unavailable."
+      - eval_time: 4m
+        alertname: GarageClusterUnhealthy
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage is unhealthy"
+              description: "Garage cluster in namespace garage is reporting unhealthy status for at least 2m. Data may be unavailable."
+      - eval_time: 5m
+        alertname: GarageClusterUnhealthy
+        exp_alerts:
+          - exp_labels: {severity: critical, job: garage, namespace: garage}
+            exp_annotations:
+              summary: "Garage cluster in namespace garage is unhealthy"
+              description: "Garage cluster in namespace garage is reporting unhealthy status for at least 2m. Data may be unavailable."
