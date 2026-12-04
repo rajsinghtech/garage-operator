@@ -132,8 +132,7 @@ func (r *GarageClusterReconciler) clusterLayoutReadyForMutation(
 			deleting = append(deleting, node.Name)
 			continue
 		}
-		if node.Status.NodeID == "" || !node.Status.InLayout ||
-			node.Status.ObservedGeneration < node.Generation {
+		if garageNodeLayoutJoining(node) {
 			joining = append(joining, node.Name)
 		}
 	}
@@ -260,4 +259,28 @@ func layoutHistoryHasNoCommittedStorage(history *garage.LayoutHistoryResponse) (
 		)
 	}
 	return storageNodes == 0, nil
+}
+
+// garageNodeLayoutJoining reports whether a live (non-deleting) GarageNode is
+// still discovering its identity or reaching its desired committed role.
+//
+// A drain-requested node is retiring, not joining: drain preparation only
+// ever removes its role and never stages an addition, so neither of the usual
+// signals applies to it. Its status.inLayout turns false exactly when the
+// removal commits, and its status.observedGeneration can never catch up with
+// a spec edited after the drain began, because the drain path does not apply
+// the spec. Counting it as joining made a retiring Manual node that had
+// already left the layout block every Auto layout change until a user deleted
+// it. Data still migrating off it is gated separately: the barrier waits for
+// every Draining layout version, i.e. every version still at or above
+// min_stored (Garage v2.6.0 src/api/admin/layout.rs:101-112), and Garage keeps
+// such a version until the current nodes' sync_ack trackers pass it
+// (src/rpc/layout/history.rs:80-110). The storage drain transaction itself
+// serializes its role removal through the layout mutation coordinator.
+func garageNodeLayoutJoining(node *garagev1beta1.GarageNode) bool {
+	if node == nil || node.Annotations[garagev1beta1.AnnotationDrain] == annotationTrue {
+		return false
+	}
+	return node.Status.NodeID == "" || !node.Status.InLayout ||
+		node.Status.ObservedGeneration < node.Generation
 }

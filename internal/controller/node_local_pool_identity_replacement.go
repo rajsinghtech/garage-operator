@@ -281,5 +281,6 @@ func (r *GarageNodeReconciler) pinNodeLocalReplacement(
 		node.Status.ObservedGeneration = 0
 	}
 	apply()
+	markGarageNodeObservationWritten(ctx)
 	return UpdateStatusWithRetry(ctx, r.Client, node, apply)
 }

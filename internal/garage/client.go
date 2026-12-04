@@ -569,13 +569,17 @@ type FreeSpaceResp struct {
 func (c *Client) GetClusterStatus(ctx context.Context) (*ClusterStatus, error) {
 	resp, err := c.doRequest(ctx, http.MethodGet, "/v2/GetClusterStatus", nil)
 	if err != nil {
+		recordClusterStatus(ctx, nil, err)
 		return nil, err
 	}
 
 	var status ClusterStatus
 	if err := json.Unmarshal(resp, &status); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal response: %w", err)
+		err = fmt.Errorf("failed to unmarshal response: %w", err)
+		recordClusterStatus(ctx, nil, err)
+		return nil, err
 	}
+	recordClusterStatus(ctx, &status, nil)
 
 	return &status, nil
 }
@@ -733,13 +737,17 @@ type LayoutRole = LayoutNodeRole
 func (c *Client) GetClusterLayout(ctx context.Context) (*ClusterLayout, error) {
 	resp, err := c.doRequest(ctx, http.MethodGet, "/v2/GetClusterLayout", nil)
 	if err != nil {
+		recordClusterLayout(ctx, nil, err)
 		return nil, err
 	}
 
 	var layout ClusterLayout
 	if err := json.Unmarshal(resp, &layout); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal response: %w", err)
+		err = fmt.Errorf("failed to unmarshal response: %w", err)
+		recordClusterLayout(ctx, nil, err)
+		return nil, err
 	}
+	recordClusterLayout(ctx, &layout, nil)
 
 	return &layout, nil
 }
@@ -848,7 +856,10 @@ func (c *Client) ApplyClusterLayout(ctx context.Context, version uint64) error {
 	if err := guardLayoutWrite(ctx, LayoutOpApply); err != nil {
 		return err
 	}
+	// Even a failed apply may have committed; drop any recorded layout.
+	invalidateRecordedClusterLayout(ctx)
 	_, err := c.doRequest(ctx, http.MethodPost, "/v2/ApplyClusterLayout", ApplyLayoutRequest{Version: version})
+	invalidateRecordedClusterLayout(ctx)
 	return err
 }
 
