@@ -575,6 +575,113 @@ func TestRedundancyBackToBackTableSyncWithErrorsIsNotAccepted(t *testing.T) {
 	}
 }
 
+// A Garage restart in the middle of a back-to-back full sync drops that sync
+// (../garage src/table/sync.rs:478-488 keeps the todo list in memory only) and
+// the new process starts its own full sync 20 s later (sync.rs:86). Its full
+// queue must not count as the end of the interrupted sync: the restart keeps
+// identical worker IDs and zero counters (src/util/background/worker.rs:83-93),
+// so only the Pod incarnation shows it.
+func TestRedundancyBackToBackGarageRestartIsNotAFinishedSync(t *testing.T) {
+	d := newRequestedDriver(t)
+	d.g.syncTicks = 4
+	node := d.g.nodes[0]
+	node.backToBack = true
+	node.syncLeft = d.g.syncTicks
+	for _, table := range redundancyMetadataTables {
+		worker := node.worker(table + " sync")
+		worker.State = garage.WorkerState{State: "busy"}
+		worker.QueueLength = ptr.To(uint64(128))
+	}
+	d.pass() // launch on node 0
+	key := ""
+	for i := 0; ; i++ {
+		if i == 40 {
+			t.Fatalf("no new full sync counted after %d passes", i)
+		}
+		d.pass()
+		evidence := d.prev.Verification.Evidence
+		for k, n := range evidence.SyncRestarts {
+			if n == 1 {
+				key = k
+			}
+		}
+		if key != "" {
+			break
+		}
+	}
+	// One new full sync started after the launch; the process restarts in
+	// the middle of it, before it finishes.
+	d.g.restart(0, d.now)
+	node.backToBack = true
+	doneAtRestart := node.syncsDone
+	for i := 0; ; i++ {
+		if i == 400 {
+			t.Fatalf("not verified after %d passes", i)
+		}
+		r := d.pass()
+		if d.phase() == garagev1beta2.RedundancyPhaseScanningBlocks && d.prev.Verification.CurrentNodeID == node.id &&
+			node.syncsDone == doneAtRestart {
+			t.Fatalf("tables accepted before the restarted node finished a full sync: %s", r.Condition.Message)
+		}
+		if verified(r) {
+			break
+		}
+	}
+}
+
+// Without a resolvable Pod the operator cannot tell a Garage restart from a
+// finished full sync, so a back-to-back worker is not counted; an idle one
+// still finishes as before.
+func TestRedundancyBackToBackWithoutPodFingerprintIsNotCounted(t *testing.T) {
+	d := newRequestedDriver(t)
+	d.g.syncTicks = 4
+	node := d.g.nodes[0]
+	node.backToBack = true
+	node.hidePod = true
+	d.pass() // launch on node 0
+	for i := 0; i < 6*d.g.syncTicks; i++ {
+		d.pass()
+		evidence := d.prev.Verification.Evidence
+		if len(evidence.SyncRestarts) > 0 || len(evidence.SyncQueueMarks) > 0 {
+			t.Fatalf("pass %d counted full syncs without a Pod fingerprint: marks=%v restarts=%v", i, evidence.SyncQueueMarks, evidence.SyncRestarts)
+		}
+		if evidence.NodeStage != garagev1beta2.RedundancyNodeStageTables {
+			t.Fatalf("pass %d left the tables stage without a Pod fingerprint", i)
+		}
+	}
+	node.hidePod = false
+	d.runUntil(t, 400, verified)
+}
+
+// A layout change replaces the running full sync with a new one mid-way
+// (../garage src/table/sync.rs:491-502, called at the top of work, :538), so
+// the queue grows without the previous sync finishing. The counts made before
+// the layout history went multi-version are dropped.
+func TestRedundancyBackToBackCountsResetWhileLayoutMigrates(t *testing.T) {
+	d := newRequestedDriver(t)
+	d.g.syncTicks = 4
+	node := d.g.nodes[0]
+	node.backToBack = true
+	d.pass() // launch on node 0
+	for i := 0; ; i++ {
+		if i == 40 {
+			t.Fatalf("no new full sync counted after %d passes", i)
+		}
+		d.pass()
+		if len(d.prev.Verification.Evidence.SyncRestarts) > 0 {
+			break
+		}
+	}
+	d.g.staged = true
+	d.pass()
+	evidence := d.prev.Verification.Evidence
+	if evidence.SyncRestarts != nil || evidence.SyncQueueMarks != nil {
+		t.Fatalf("counts kept while a precondition failed: marks=%v restarts=%v", evidence.SyncQueueMarks, evidence.SyncRestarts)
+	}
+	d.g.staged = false
+	d.runUntil(t, 400, verified)
+}
+
 func TestRedundancyGarageRestartDuringBlocksRelaunchesThatNode(t *testing.T) {
 	d := newRequestedDriver(t)
 	d.g.repairTicks = 6

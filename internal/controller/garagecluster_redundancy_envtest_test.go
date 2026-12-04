@@ -28,6 +28,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -94,6 +95,33 @@ func newRedundancyEnvSite(name string, nodes int, mutate func(*garagev1beta2.Gar
 	}
 	site.newReconciler()
 	return site
+}
+
+// addPods creates a Pod for every node, named by the hostname the fake Garage
+// reports, with a running Garage container, as the kubelet would.
+func (s *redundancyEnvSite) addPods() {
+	for i, node := range s.g.nodes {
+		name := fmt.Sprintf("%s-%d", s.key.Name, i)
+		node.hostname = name
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: s.key.Namespace, Labels: map[string]string{labelCluster: s.key.Name}},
+			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: defaultAppName, Image: "garage"}}},
+		}
+		Expect(k8sClient.Create(ctx, pod)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(ctx, pod) })
+		s.setRestarts(i, 0)
+	}
+}
+
+// setRestarts records the Garage container's restart count on node i's Pod.
+func (s *redundancyEnvSite) setRestarts(i int, restarts int32) {
+	pod := &corev1.Pod{}
+	Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: s.key.Namespace, Name: s.g.nodes[i].hostname}, pod)).To(Succeed())
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
+		Name: defaultAppName, RestartCount: restarts, Image: "garage", ImageID: "garage",
+		State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(s.now)}},
+	}}
+	Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
 }
 
 // newReconciler replaces the reconciler, as an operator restart does.
@@ -268,6 +296,7 @@ var _ = Describe("GarageCluster FullyReplicated upgrade-safe proof (#474)", func
 		for _, node := range site.g.nodes {
 			node.backToBack = true
 		}
+		site.addPods()
 		first := site.g.nodes[0].id
 		cluster := site.runUntil(40, func(cluster *garagev1beta2.GarageCluster) bool {
 			v := cluster.Status.Redundancy.Verification
@@ -276,6 +305,7 @@ var _ = Describe("GarageCluster FullyReplicated upgrade-safe proof (#474)", func
 		evidence := cluster.Status.Redundancy.Verification.Evidence
 		Expect(evidence.NodeStage).To(Equal(garagev1beta2.RedundancyNodeStageTables))
 		Expect(evidence.SyncQueueMarks).To(HaveLen(len(redundancyMetadataTables)))
+		Expect(evidence.SyncProcess).To(HaveSuffix("/0"))
 
 		site.newReconciler()
 		site.runUntil(200, site.reasonIs(garagev1beta1.ReasonRedundancyVerified))
@@ -284,6 +314,42 @@ var _ = Describe("GarageCluster FullyReplicated upgrade-safe proof (#474)", func
 			Expect(site.g.blocksLaunches[node.id]).To(Equal(1))
 			Expect(node.syncsDone).To(BeNumerically(">=", 2))
 		}
+	})
+
+	It("A2: a Garage restart in the middle of a back-to-back full sync is not counted as its end", func() {
+		site := newRedundancyEnvSite("redundancy-a2-restart", 3, func(cluster *garagev1beta2.GarageCluster) {
+			cluster.Annotations = map[string]string{garagev1beta1.AnnotationVerifyRedundancy: "go"}
+		})
+		site.g.syncTicks = 4
+		for _, node := range site.g.nodes {
+			node.backToBack = true
+		}
+		site.addPods()
+		first := site.g.nodes[0]
+		site.runUntil(40, func(cluster *garagev1beta2.GarageCluster) bool {
+			v := cluster.Status.Redundancy.Verification
+			return v != nil && v.CurrentNodeID == first.id && v.Evidence != nil && len(v.Evidence.SyncRestarts) > 0
+		})
+		// The Garage container restarts with identical worker IDs and zero
+		// counters; only the Pod shows it.
+		site.g.restart(0, site.now)
+		first.backToBack = true
+		site.setRestarts(0, 1)
+		doneAtRestart := first.syncsDone
+		cluster := site.runUntil(3, func(cluster *garagev1beta2.GarageCluster) bool {
+			return strings.HasSuffix(cluster.Status.Redundancy.Verification.Evidence.SyncProcess, "/1")
+		})
+		evidence := cluster.Status.Redundancy.Verification.Evidence
+		Expect(evidence.NodeStage).To(Equal(garagev1beta2.RedundancyNodeStageTables))
+		Expect(evidence.SyncRestarts).To(BeEmpty())
+
+		site.runUntil(200, func(cluster *garagev1beta2.GarageCluster) bool {
+			v := cluster.Status.Redundancy.Verification
+			if v.Evidence != nil && v.CurrentNodeID == first.id && v.Evidence.NodeStage == garagev1beta2.RedundancyNodeStageBlocks {
+				Expect(first.syncsDone).To(BeNumerically(">", doneAtRestart), "tables accepted before the restarted node finished a full sync")
+			}
+			return meta.IsStatusConditionTrue(cluster.Status.Conditions, garagev1beta1.ConditionFullyReplicated)
+		})
 	})
 
 	It("A3/B2: a federated site without siteRole runs nothing; the writer covers only its local nodes", func() {

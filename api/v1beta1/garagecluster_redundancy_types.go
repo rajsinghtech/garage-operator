@@ -295,6 +295,14 @@ type RedundancyProofEvidence struct {
 	// +optional
 	SyncRestarts map[string]uint64 `json:"syncRestarts,omitempty"`
 
+	// SyncProcess is the Pod incarnation ("<pod UID>/<restart count>") of
+	// the current node when syncQueueMarks were recorded. A Garage restart
+	// drops the running full sync, and the new process keeps the same worker
+	// IDs with zero counters, so a different incarnation voids the marks and
+	// counts. The counts are kept only while it is known.
+	// +optional
+	SyncProcess string `json:"syncProcess,omitempty"`
+
 	// IdleSince is the first pass, after the tables launch, at which the
 	// current node's sync workers were idle and its metadata queues empty.
 	// +optional
