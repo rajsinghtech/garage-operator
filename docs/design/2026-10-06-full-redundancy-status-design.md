@@ -153,7 +153,7 @@ Stored in `status.redundancy.verification`.
 | Phase | Entered when | Leaves when |
 | --- | --- | --- |
 | `Pending` | invalidated, never verified, or a precondition broke mid-proof | preconditions hold → `SyncingMetadata`, or straight to `ScanningBlocks` when the trigger is `LayoutChanged` (the settled-history precondition already proves every `sync` tracker is current: fact 2) |
-| `SyncingMetadata` | the operator records per-node worker-ID baselines and the `errors` counter of each of the five `<table> sync` workers, launches a `tables` repair on every current storage node, then records `metadataLaunchedAt` in the same status write | on every storage node, each of the five sync workers is `Idle` with `queueLength` 0 and `errors` equal to its baseline, and the `Merkle` and `queue` workers of those tables have `queueLength` 0, observed on two passes at least 30 s apart, both after the launch |
+| `SyncingMetadata` | the operator records per-node worker-ID baselines and the `errors` counter of each of the five `<table> sync` workers, launches a `tables` repair on every current storage node, then records `metadataLaunchedAt` in the same status write | on every storage node, each of the five sync workers is `Idle` with `queueLength` 0, or was seen starting a new full sync twice after the launch (Amendment 3), with `errors` equal to its baseline, and the `Merkle` and `queue` workers of those tables have `queueLength` 0, observed on two passes at least 30 s apart, both after the launch |
 | `ScanningBlocks` | metadata stage done (or skipped); the shared engine records repair baselines, then launches and adopts one `blocks` repair worker per storage node | every adopted repair worker is `Done` with 0 errors |
 | `Settling` | scans done; the engine records resync error baselines and `quietSince` | the quiet period elapsed with every resync worker idle, persistent-error counters unchanged and `ListBlockErrors` empty → `Verified` |
 | `Verified` | the engine reported the proof complete | an invalidating event |
@@ -1113,6 +1113,60 @@ reasons `VerifiedLocal` and `WaitingForOtherSite`.
 - Conversion: the round trip of the spec flag and the new status fields.
 - Upgrade e2e: still `Idle||NotVerified` after the upgrade.
 - e2e: the annotation-driven proof, with scope `Cluster` and `verified` counted.
+
+## Amendment 3: full table syncs that run back to back (2026-12-04)
+
+**Problem.** A requested proof never left `SyncingMetadata` on a storage node
+whose full table sync takes about 30 minutes. The condition stayed
+`Verifying` ("waiting for the table sync") for hours and never turned
+`Stalled`, because each sync worker's queue kept shrinking. Sampling that
+node's `ListWorkers` every 20 s for 11 minutes showed the `version sync`
+queue go from 5 to 251 within one sample, and `object sync` from 47 to 157,
+with no `Idle` sample at all.
+
+**Garage semantics.** A sync worker schedules the next full sync for 10
+minutes (sharded tables, `ANTI_ENTROPY_INTERVAL`) after the current one
+started, and only waits for that time once it is idle
+(`src/table/sync.rs`, `SyncWorker::add_full_sync` and `wait_for_work`). A full
+sync that outlasts the interval is therefore followed at once by the next
+one, so the worker never reports `Idle`. Within one full sync the queue only
+shrinks (`work` pops a partition; a failed partition goes back without
+growing it). It is replaced by a full list only when a new full sync starts:
+after the previous one finished, or on a layout change
+(`check_add_full_sync`).
+
+**Rule.** A sync worker also counts as finished once it was seen starting a
+new full sync twice after the launch. The first pass after the launch
+records the queue length (`syncQueueMarks`). A longer queue later means a new
+full sync started after that pass, so after the launch (`syncRestarts`
+counts these). The second one shows that the first one finished, and that
+full sync covered every partition and started after the launch. Errors are
+judged as before: a worker whose `errors` counter passed its baseline makes
+the node relaunch its tables repair once every worker is finished. The mark
+is recorded again only when the queue halves or grows, so a 30 minute sync
+costs a few status writes per worker, within the churn limits above. The
+other rules (the `Merkle` and `queue` workers empty, two passes 30 s apart)
+are unchanged.
+
+**Alternatives.** Waiting for `Idle` cannot finish on such a node, and
+Garage has no runtime setting for the interval. Garage's layout `sync`
+tracker only moves on a layout change, so on a settled layout it says
+nothing about a sync that started after the launch. Keeping the counts in
+memory would lose them on every operator restart; `status` keeps the proof
+resumable like the rest of its evidence.
+
+**Compatibility.** Both fields are optional additions to
+`status.redundancy.verification.evidence` in v1beta1 and v1beta2 (lossless
+round trip). An operator without them ignores them; one with them treats
+their absence as no observation yet. Clusters whose sync workers do become
+idle finish exactly as before.
+
+**Tests.** The Garage model gains back-to-back full syncs (a tables repair
+requested mid-sync takes effect after it). Unit tests: the tables stage
+finishes on every node and only on a full sync that started after the
+launch; a back-to-back sync with errors is not accepted and is relaunched.
+Envtest: the same proof through the API server with the regenerated CRD,
+including an operator restart in the middle of the tables stage.
 
 ## Release note
 

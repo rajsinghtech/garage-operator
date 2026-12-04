@@ -6071,6 +6071,27 @@ spec:
                               SyncErrorBaselines is the errors counter of each of the five
                               "<table> sync" workers of the current node at the tables launch.
                             type: object
+                          syncQueueMarks:
+                            additionalProperties:
+                              format: int64
+                              type: integer
+                            description: |-
+                              SyncQueueMarks is the queue length of each of the five "<table> sync"
+                              workers, recorded on the first pass after the tables launch and again
+                              whenever the queue halves or a new full sync starts.
+                            type: object
+                          syncRestarts:
+                            additionalProperties:
+                              format: int64
+                              type: integer
+                            description: |-
+                              SyncRestarts counts, per "<table> sync" worker, the new full syncs seen
+                              starting after the first pass that followed the tables launch: a queue
+                              longer than its mark. Garage starts the next full sync at once when one
+                              outlasted its anti-entropy interval, so such a worker is never idle;
+                              the second new full sync shows that one started after the launch has
+                              finished.
+                            type: object
                           tablesRecheckNodeIds:
                             description: |-
                               TablesRecheckNodeIDs are completed nodes whose table sync ran while a
@@ -17790,6 +17811,27 @@ spec:
                             description: |-
                               SyncErrorBaselines is the errors counter of each of the five
                               "<table> sync" workers of the current node at the tables launch.
+                            type: object
+                          syncQueueMarks:
+                            additionalProperties:
+                              format: int64
+                              type: integer
+                            description: |-
+                              SyncQueueMarks is the queue length of each of the five "<table> sync"
+                              workers, recorded on the first pass after the tables launch and again
+                              whenever the queue halves or a new full sync starts.
+                            type: object
+                          syncRestarts:
+                            additionalProperties:
+                              format: int64
+                              type: integer
+                            description: |-
+                              SyncRestarts counts, per "<table> sync" worker, the new full syncs seen
+                              starting after the first pass that followed the tables launch: a queue
+                              longer than its mark. Garage starts the next full sync at once when one
+                              outlasted its anti-entropy interval, so such a worker is never idle;
+                              the second new full sync shows that one started after the launch has
+                              finished.
                             type: object
                           tablesRecheckNodeIds:
                             description: |-

@@ -51,6 +51,7 @@ func TestConvert_RedundancyStatusRoundTrip(t *testing.T) {
 				Evidence: &v1beta2.RedundancyProofEvidence{
 					NodeStage: v1beta2.RedundancyNodeStageBlocks, WorkerBaseline: 9, RepairWorkerID: 10, Launches: 1,
 					SyncErrorBaselines: map[string]uint64{node + "/2": 1}, TablesRecheckNodeIDs: []string{node},
+					SyncQueueMarks: map[string]uint64{node + "/2": 64}, SyncRestarts: map[string]uint64{node + "/2": 1},
 					ResyncErrorBaselines: map[string]uint64{node + "/1": 0}, PeerDownSeen: true,
 					QuietSince: &at, BlockErrorsBaseline: ptr.To(int64(0)), BlockErrorsBaselineAt: &at,
 				},

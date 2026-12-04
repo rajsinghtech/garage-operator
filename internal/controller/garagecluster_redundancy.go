@@ -889,6 +889,8 @@ func (s *redundancyStep) clearStage() {
 	evidence.StageLaunchedAt = nil
 	evidence.WorkerBaseline = 0
 	evidence.SyncErrorBaselines = nil
+	evidence.SyncQueueMarks = nil
+	evidence.SyncRestarts = nil
 	evidence.IdleSince = nil
 	evidence.PeerDownSeen = false
 	evidence.RepairWorkerID = 0
@@ -983,9 +985,52 @@ func (s *redundancyStep) launchTables() (metav1.Condition, bool) {
 	peerDown := evidence.PeerDownSeen
 	return s.launch(redundancyRepairTypeTables, func() {
 		evidence.SyncErrorBaselines = baselines
+		evidence.SyncQueueMarks = nil
+		evidence.SyncRestarts = nil
 		evidence.IdleSince = nil
 		evidence.PeerDownSeen = peerDown || len(s.obs.DownNodeIDs) > 0
 	})
+}
+
+// syncWorkerFinished reports whether a "<table> sync" worker of the current
+// node finished a full sync that started after the tables launch: it is idle
+// with an empty queue, or it was seen starting a new full sync twice. Garage
+// starts the next full sync at once when one outlasted its anti-entropy
+// interval (10 min for sharded tables; ../garage src/table/sync.rs,
+// SyncWorker::wait_for_work), so a node whose full sync takes longer never
+// shows idle sync workers. A full sync only shrinks its queue, so a queue
+// longer than the recorded mark is a new full sync: the first one seen
+// started after the launch, the second one shows that it finished. The mark
+// is recorded again only when the queue halves, which keeps a long sync to a
+// few status writes.
+func (s *redundancyStep) syncWorkerFinished(key string, worker *garage.WorkerInfo) bool {
+	if worker.QueueLength == nil {
+		return false
+	}
+	evidence := s.next.Verification.Evidence
+	queue := *worker.QueueLength
+	mark, marked := evidence.SyncQueueMarks[key]
+	switch {
+	case !marked:
+		setUint64(&evidence.SyncQueueMarks, key, queue)
+	case queue > mark:
+		setUint64(&evidence.SyncQueueMarks, key, queue)
+		setUint64(&evidence.SyncRestarts, key, evidence.SyncRestarts[key]+1)
+		s.advanced = true
+	case queue < mark && queue <= mark/2:
+		setUint64(&evidence.SyncQueueMarks, key, queue)
+	}
+	if worker.State.IsIdle() && queue == 0 {
+		return true
+	}
+	return evidence.SyncRestarts[key] >= 2
+}
+
+func setUint64(values *map[string]uint64, key string, value uint64) {
+	if *values == nil {
+		*values = map[string]uint64{}
+	}
+	(*values)[key] = value
 }
 
 func (s *redundancyStep) relaunchTables() (metav1.Condition, bool) {
@@ -1025,7 +1070,7 @@ func (s *redundancyStep) syncTables() (metav1.Condition, bool) {
 			// so the two clean observations cannot both precede it.
 			return s.relaunchTables()
 		}
-		if !worker.State.IsIdle() || worker.QueueLength == nil || *worker.QueueLength != 0 {
+		if !s.syncWorkerFinished(key, worker) {
 			busy = true
 		}
 		if worker.Errors > baseline {
@@ -1542,7 +1587,7 @@ func normalizeRedundancyEvidence(verification *garagev1beta2.RedundancyVerificat
 		return
 	}
 	evidence := verification.Evidence
-	for _, values := range []*map[string]uint64{&evidence.SyncErrorBaselines, &evidence.ResyncErrorBaselines} {
+	for _, values := range []*map[string]uint64{&evidence.SyncErrorBaselines, &evidence.SyncQueueMarks, &evidence.SyncRestarts, &evidence.ResyncErrorBaselines} {
 		if len(*values) == 0 {
 			*values = nil
 		}

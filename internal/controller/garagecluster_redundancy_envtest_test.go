@@ -260,6 +260,32 @@ var _ = Describe("GarageCluster FullyReplicated upgrade-safe proof (#474)", func
 		Expect(site.g.launchLog).To(Equal(want))
 	})
 
+	It("A2: finishes the tables stage when full table syncs run back to back, across an operator restart", func() {
+		site := newRedundancyEnvSite("redundancy-a2-busy", 3, func(cluster *garagev1beta2.GarageCluster) {
+			cluster.Annotations = map[string]string{garagev1beta1.AnnotationVerifyRedundancy: "go"}
+		})
+		site.g.syncTicks = 4
+		for _, node := range site.g.nodes {
+			node.backToBack = true
+		}
+		first := site.g.nodes[0].id
+		cluster := site.runUntil(40, func(cluster *garagev1beta2.GarageCluster) bool {
+			v := cluster.Status.Redundancy.Verification
+			return v != nil && v.CurrentNodeID == first && v.Evidence != nil && len(v.Evidence.SyncRestarts) > 0
+		})
+		evidence := cluster.Status.Redundancy.Verification.Evidence
+		Expect(evidence.NodeStage).To(Equal(garagev1beta2.RedundancyNodeStageTables))
+		Expect(evidence.SyncQueueMarks).To(HaveLen(len(redundancyMetadataTables)))
+
+		site.newReconciler()
+		site.runUntil(200, site.reasonIs(garagev1beta1.ReasonRedundancyVerified))
+		for _, node := range site.g.nodes {
+			Expect(site.g.tablesLaunches[node.id]).To(Equal(1))
+			Expect(site.g.blocksLaunches[node.id]).To(Equal(1))
+			Expect(node.syncsDone).To(BeNumerically(">=", 2))
+		}
+	})
+
 	It("A3/B2: a federated site without siteRole runs nothing; the writer covers only its local nodes", func() {
 		unset := newRedundancyEnvSite("redundancy-a3-unset", 2, func(cluster *garagev1beta2.GarageCluster) {
 			cluster.Annotations = map[string]string{garagev1beta1.AnnotationVerifyRedundancy: "go"}
