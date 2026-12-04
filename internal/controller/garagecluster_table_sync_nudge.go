@@ -64,9 +64,9 @@ const (
 	// worker that has not yet been scheduled after a legitimate notify.
 	tableSyncStallGrace = 45 * time.Second
 	// tableSyncNudgeInterval caps how often one node is nudged for the same
-	// layout version. A Tables repair replaces an in-progress full sync
-	// (add_full_sync overwrites todo, src/table/sync.rs:504-521), so repeated
-	// nudges must stay rare even though they are only sent to idle workers.
+	// layout version. A Tables repair only queues a full-sync request
+	// (src/api/admin/repair.rs:41-48, src/table/sync.rs:90-97) that the worker
+	// reads after its current full sync (src/table/sync.rs:580-585); keep it rare.
 	tableSyncNudgeInterval = 5 * time.Minute
 	// tableSyncMaxNudgesPerVersion bounds the nudges for one node and one
 	// layout version. After that the node is left to Garage's own 10-minute
