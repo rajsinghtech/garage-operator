@@ -4503,18 +4503,7 @@ func (r *GarageClusterReconciler) updateStatusFromCluster(ctx context.Context, c
 		} else {
 			healthReadSucceeded = true
 			observedHealth = health
-			cluster.Status.Health = &garagev1beta2.ClusterHealth{
-				Status:           health.Status,
-				Healthy:          health.StorageNodesUp == health.StorageNodes,
-				Available:        health.PartitionsQuorum == health.Partitions,
-				KnownNodes:       health.KnownNodes,
-				ConnectedNodes:   health.ConnectedNodes,
-				StorageNodes:     health.StorageNodes,
-				StorageNodesOK:   health.StorageNodesUp,
-				Partitions:       health.Partitions,
-				PartitionsQuorum: health.PartitionsQuorum,
-				PartitionsAllOK:  health.PartitionsAllOK,
-			}
+			cluster.Status.Health = projectClusterHealth(health)
 		}
 
 		status, err := garageClient.GetClusterStatus(ctx)
@@ -4712,8 +4701,7 @@ func (r *GarageClusterReconciler) updateStatusFromCluster(ctx context.Context, c
 	} else if cluster.Status.Health != nil && !cluster.Status.Health.Healthy {
 		readyStatus = metav1.ConditionFalse
 		readyReason = "LayoutNotReady"
-		readyMessage = fmt.Sprintf("cluster layout not converged: %d/%d storage nodes ok",
-			cluster.Status.Health.StorageNodesOK, cluster.Status.Health.StorageNodes)
+		readyMessage = clusterHealthNotReadyMessage(cluster.Status.Health)
 	}
 
 	meta.SetStatusCondition(&cluster.Status.Conditions, metav1.Condition{

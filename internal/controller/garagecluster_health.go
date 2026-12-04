@@ -340,3 +340,48 @@ func setClusterHealthConditions(
 		cluster.Status.LayoutDiagnosis = ""
 	}
 }
+
+// projectClusterHealth maps Garage's GetClusterHealth answer onto the status
+// summary. Healthy and Available must mean what Garage means by them.
+//
+// When Garage has no usable layout (fresh cluster before the first apply, or a
+// layout that fails LayoutVersion::check), System::health returns
+// status "unavailable" with storageNodes, partitions and every count at zero
+// (garage v2.6.0 src/rpc/system.rs:476-490, LayoutHelper::versions returns
+// Error::LayoutNotReady at src/rpc/layout/helper.rs:157-160). Comparing the
+// counts alone reads that as 0/0 storage nodes up and 0/0 partitions with
+// quorum, i.e. Healthy and Available, so Ready went True while Garage refused
+// every read and write. Garage itself only reports "healthy" when every
+// partition of the current layout has all its nodes up and every storage node
+// is up (src/rpc/system.rs:528-536); partitions are never zero once a layout
+// exists (1 << PARTITION_BITS = 256, src/rpc/layout/mod.rs:35-37).
+func projectClusterHealth(health *garage.ClusterHealth) *garagev1beta2.ClusterHealth {
+	if health == nil {
+		return nil
+	}
+	layoutReady := health.Partitions > 0
+	return &garagev1beta2.ClusterHealth{
+		Status: health.Status,
+		Healthy: layoutReady && health.StorageNodes > 0 &&
+			health.StorageNodesUp == health.StorageNodes &&
+			health.PartitionsAllOK == health.Partitions,
+		Available:        layoutReady && health.PartitionsQuorum == health.Partitions,
+		KnownNodes:       health.KnownNodes,
+		ConnectedNodes:   health.ConnectedNodes,
+		StorageNodes:     health.StorageNodes,
+		StorageNodesOK:   health.StorageNodesUp,
+		Partitions:       health.Partitions,
+		PartitionsQuorum: health.PartitionsQuorum,
+		PartitionsAllOK:  health.PartitionsAllOK,
+	}
+}
+
+// clusterHealthNotReadyMessage explains a Healthy=false summary for Ready.
+func clusterHealthNotReadyMessage(h *garagev1beta2.ClusterHealth) string {
+	if h.Partitions == 0 {
+		return fmt.Sprintf("Garage reports no usable cluster layout yet (status %q, 0 partitions): "+
+			"no layout version has been applied or the layout is invalid, so Garage rejects reads and writes", h.Status)
+	}
+	return fmt.Sprintf("cluster layout not converged: %d/%d storage nodes ok, %d/%d partitions fully ok",
+		h.StorageNodesOK, h.StorageNodes, h.PartitionsAllOK, h.Partitions)
+}
