@@ -4641,6 +4641,15 @@ func (r *GarageClusterReconciler) updateStatusFromCluster(ctx context.Context, c
 		redundancyResponses.Workers, redundancyResponses.BlockErrors = observeBlockResyncStatus(
 			ctx, garageClient, &cluster.Status, time.Now(), capacitylessGatewayNodeIDs(observedClusterStatus),
 			blockErrorDetailsRequested(cluster))
+		// Garage v2.6.0 can lose the wake-up that restarts a table sync after
+		// every node acknowledged a new layout version, leaving the old version
+		// Draining for up to 10 minutes; see garagecluster_table_sync_nudge.go.
+		// Only a cluster that owns storage nudges; edge gateways and
+		// management handles leave that to the storage owner.
+		if garageClient != nil && cluster.HasStorageTier() {
+			r.nudgeStalledTableSync(ctx, cluster, garageClient, observedHistory, observedClusterStatus,
+				redundancyResponses.Workers, time.Now())
+		}
 	} else {
 		clearBlockResyncStatus(&cluster.Status)
 	}
