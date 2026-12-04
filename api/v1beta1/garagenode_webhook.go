@@ -1296,6 +1296,10 @@ func (v *GarageNodeValidator) validateNodeLocalPoolControllerOwner(
 }
 
 // validateGarageNode validates the GarageNode spec.
+// minGarageStorageCapacity is Garage's lower bound for a storage role
+// (src/api/admin/layout.rs:197-199: "Capacity should be at least 1K (1024)").
+var minGarageStorageCapacity = resource.MustParse("1Ki")
+
 func (r *GarageNode) validateGarageNode(allowUnchangedLegacy ...bool) (admission.Warnings, error) {
 	var warnings admission.Warnings
 	allowLegacy := len(allowUnchangedLegacy) > 0 && allowUnchangedLegacy[0]
@@ -1408,6 +1412,14 @@ func (r *GarageNode) validateGarageNode(allowUnchangedLegacy ...bool) (admission
 
 	if !r.Spec.Gateway && r.Spec.Capacity == nil {
 		return warnings, fmt.Errorf("capacity is required for storage nodes (set gateway: true for gateway-only nodes)")
+	}
+	// Garage rejects a storage role below 1 KiB (UpdateClusterLayout, garage
+	// v2.6.0 src/api/admin/layout.rs:197-199), and a negative Quantity would
+	// wrap to an enormous uint64 when the controller converts it. Reject both
+	// at admission; an object that already carries such a value can still be
+	// updated without changing its spec (finalizers, annotations, deletion).
+	if !r.Spec.Gateway && !allowLegacy && (r.Spec.Capacity.Sign() <= 0 || r.Spec.Capacity.Cmp(minGarageStorageCapacity) < 0) {
+		return warnings, fmt.Errorf("capacity %s is below Garage's minimum storage role capacity of 1Ki", r.Spec.Capacity.String())
 	}
 
 	if r.Spec.Gateway && r.Spec.Capacity != nil {

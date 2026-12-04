@@ -3484,10 +3484,14 @@ func (r *GarageNodeReconciler) desiredGarageNodeRoleChange(
 		if node.Spec.Capacity == nil {
 			return garage.NodeRoleChange{}, fmt.Errorf("capacity is required for non-gateway nodes")
 		}
-		nodeCapacity := uint64(node.Spec.Capacity.Value())
-		if nodeCapacity < 1024 {
-			return garage.NodeRoleChange{}, fmt.Errorf("capacity must be at least 1024 bytes (1 KB), got %d", nodeCapacity)
+		// Check the sign before converting: uint64 of a negative Quantity wraps
+		// to ~1.8e19 bytes, which passes Garage's only check (capacity >= 1024,
+		// garage v2.6.0 src/api/admin/layout.rs:197-199) and would hand this
+		// node a capacity that dominates partition assignment.
+		if node.Spec.Capacity.Sign() <= 0 || node.Spec.Capacity.Value() < 1024 {
+			return garage.NodeRoleChange{}, fmt.Errorf("capacity must be at least 1024 bytes (1 KiB), got %s", node.Spec.Capacity.String())
 		}
+		nodeCapacity := uint64(node.Spec.Capacity.Value())
 		capacity = &nodeCapacity
 	}
 	rpcPublicAddr, err := r.effectiveNodeRPCPublicAddr(ctx, node, cluster)
