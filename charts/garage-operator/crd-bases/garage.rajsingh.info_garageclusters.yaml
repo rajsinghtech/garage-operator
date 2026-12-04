@@ -6071,6 +6071,14 @@ spec:
                               SyncErrorBaselines is the errors counter of each of the five
                               "<table> sync" workers of the current node at the tables launch.
                             type: object
+                          syncProcess:
+                            description: |-
+                              SyncProcess is the Pod incarnation ("<pod UID>/<restart count>") of
+                              the current node when syncQueueMarks were recorded. A Garage restart
+                              drops the running full sync, and the new process keeps the same worker
+                              IDs with zero counters, so a different incarnation voids the marks and
+                              counts. The counts are kept only while it is known.
+                            type: string
                           syncQueueMarks:
                             additionalProperties:
                               format: int64
@@ -17812,6 +17820,14 @@ spec:
                               SyncErrorBaselines is the errors counter of each of the five
                               "<table> sync" workers of the current node at the tables launch.
                             type: object
+                          syncProcess:
+                            description: |-
+                              SyncProcess is the Pod incarnation ("<pod UID>/<restart count>") of
+                              the current node when syncQueueMarks were recorded. A Garage restart
+                              drops the running full sync, and the new process keeps the same worker
+                              IDs with zero counters, so a different incarnation voids the marks and
+                              counts. The counts are kept only while it is known.
+                            type: string
                           syncQueueMarks:
                             additionalProperties:
                               format: int64

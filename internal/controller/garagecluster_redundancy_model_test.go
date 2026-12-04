@@ -89,6 +89,13 @@ type redundancyGarageNode struct {
 	// passStart is when the running full sync started; doneStart is when
 	// the last finished one started.
 	passStart, doneStart time.Time
+	// boots counts process starts; the Kubernetes Pod fingerprint the
+	// reconciler reads for this node changes with it. hidePod mirrors a
+	// node whose Pod the reconciler cannot resolve.
+	boots   int
+	hidePod bool
+	// hostname is what ClusterStatus reports for the node ("" for none).
+	hostname string
 	// owner is the cluster UID in the role's cluster-uid tag ("" for none).
 	owner string
 	// remote marks a node that runs at another site (not one of this
@@ -163,6 +170,7 @@ func (g *redundancyGarage) restart(i int, now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.nodes[i].boot()
+	g.nodes[i].boots++
 	g.nodes[i].startupSyncAt = now.Add(20 * time.Second)
 }
 
@@ -343,10 +351,14 @@ func (g *redundancyGarage) health() *garage.ClusterHealth {
 func (g *redundancyGarage) clusterStatus() *garage.ClusterStatus {
 	status := &garage.ClusterStatus{LayoutVersion: g.layoutVersion}
 	for _, node := range g.nodes {
-		status.Nodes = append(status.Nodes, garage.NodeInfo{
+		info := garage.NodeInfo{
 			ID: node.id, IsUp: node.up,
 			Role: &garage.NodeAssignedRole{Zone: node.zone, Tags: node.tags(), Capacity: ptr.To(node.capacity)},
-		})
+		}
+		if node.hostname != "" {
+			info.Hostname = ptr.To(node.hostname)
+		}
+		status.Nodes = append(status.Nodes, info)
 	}
 	return status
 }
@@ -402,7 +414,11 @@ func (g *redundancyGarage) input() redundancyInput {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	var local, external []string
+	processes := map[string]string{}
 	for _, node := range g.nodes {
+		if !node.remote && !node.hidePod {
+			processes[node.id] = fmt.Sprintf("pod-%s/%d", shortID(node.id), node.boots)
+		}
 		if node.external {
 			external = append(external, node.id)
 		}
@@ -420,6 +436,7 @@ func (g *redundancyGarage) input() redundancyInput {
 		Layout:          g.layout(),
 		Workers:         g.listWorkers(),
 		BlockErrors:     g.listBlockErrors(),
+		NodeProcesses:   processes,
 	}
 }
 

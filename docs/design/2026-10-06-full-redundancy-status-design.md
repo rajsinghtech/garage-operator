@@ -1148,6 +1148,36 @@ costs a few status writes per worker, within the churn limits above. The
 other rules (the `Merkle` and `queue` workers empty, two passes 30 s apart)
 are unchanged.
 
+**Follow-up: what else replaces a running full sync.** Checked against
+Garage v2.6.0:
+
+- A `tables` repair (ours, the #699 nudge, or anyone's) only queues a request
+  on the worker's channel (`src/api/admin/repair.rs:41-48`,
+  `src/table/sync.rs:90-97`). The worker reads that channel only in
+  `wait_for_work` (`sync.rs:580-593`), which the runner calls only after
+  `work` returned `Idle` (`src/util/background/worker.rs:217-220`), so the
+  request starts a full sync only after the running one finished. It never
+  makes queue growth without a finished sync.
+- A layout change does: `work` calls `check_add_full_sync` first
+  (`sync.rs:538`), which replaces the todo list mid-way when the layout
+  digest changed (`sync.rs:491-502`). The proof waits in place while the
+  history is not settled (a precondition), and the marks and counts are now
+  dropped on every pass where a precondition fails, so counting starts again
+  on the settled layout.
+- A Garage restart does too: the todo list lives only in memory
+  (`sync.rs:478-488`), and the new process starts its own full sync 20 s
+  after boot (`sync.rs:86`). Its worker IDs are assigned in spawn order from
+  1 (`worker.rs:83-84`) with zero counters (`worker.rs:91-93`), so the worker
+  list cannot show the restart, and the full queue of the new sync would
+  count as the end of the interrupted one. The operator therefore reads the
+  current node's Pod (Garage reports `gethostname()`, the Pod name, as its
+  hostname: `src/rpc/system.rs:868-869`) from the API server and records its
+  incarnation, `<pod UID>/<restart count>` of the running Garage container,
+  in `syncProcess` with the marks. A different incarnation drops the marks
+  and counts, and counting restarts from Garage's own startup sync. Without
+  a resolvable Pod the marks are not updated, so only `Idle` with
+  `queueLength` 0 finishes a worker, as before this amendment.
+
 **Alternatives.** Waiting for `Idle` cannot finish on such a node, and
 Garage has no runtime setting for the interval. Garage's layout `sync`
 tracker only moves on a layout change, so on a settled layout it says
@@ -1157,7 +1187,7 @@ resumable like the rest of its evidence.
 
 **Compatibility.** Both fields are optional additions to
 `status.redundancy.verification.evidence` in v1beta1 and v1beta2 (lossless
-round trip). An operator without them ignores them; one with them treats
+round trip), as is `syncProcess`. An operator without them ignores them; one with them treats
 their absence as no observation yet. Clusters whose sync workers do become
 idle finish exactly as before.
 

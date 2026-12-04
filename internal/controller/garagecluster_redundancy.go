@@ -133,6 +133,12 @@ type redundancyInput struct {
 	Layout      *garage.ClusterLayout
 	Workers     *garage.ListWorkersResponse
 	BlockErrors *garage.ListBlockErrorsResponse
+	// NodeProcesses maps a local Garage node ID to the incarnation of the
+	// Kubernetes Pod container that runs it ("<pod UID>/<restart count>"),
+	// resolved through the hostname Garage reports (gethostname, ../garage
+	// src/rpc/system.rs:868-869), which is the Pod name. A node without an
+	// entry has no resolvable Pod.
+	NodeProcesses map[string]string
 }
 
 type redundancyLaunch struct {
@@ -573,6 +579,14 @@ func (s *redundancyStep) run() metav1.Condition {
 			v.Evidence.ResyncErrorBaselines = nil
 			v.Evidence.QuietSince = nil
 		}
+		if v.Evidence != nil {
+			// A layout change replaces a running full sync with a new one
+			// mid-way (../garage src/table/sync.rs:491-502, called at the top
+			// of every work step, :538), so queue growth seen across it is not
+			// the end of a full sync. Count back-to-back syncs again from the
+			// next clean pass.
+			resetSyncCounts(v.Evidence)
+		}
 		return redundancyCondition(metav1.ConditionUnknown, garagev1beta1.ReasonRedundancyPreconditionsNotMet, message)
 	}
 	if v.Evidence == nil {
@@ -891,6 +905,7 @@ func (s *redundancyStep) clearStage() {
 	evidence.SyncErrorBaselines = nil
 	evidence.SyncQueueMarks = nil
 	evidence.SyncRestarts = nil
+	evidence.SyncProcess = ""
 	evidence.IdleSince = nil
 	evidence.PeerDownSeen = false
 	evidence.RepairWorkerID = 0
@@ -987,6 +1002,7 @@ func (s *redundancyStep) launchTables() (metav1.Condition, bool) {
 		evidence.SyncErrorBaselines = baselines
 		evidence.SyncQueueMarks = nil
 		evidence.SyncRestarts = nil
+		evidence.SyncProcess = ""
 		evidence.IdleSince = nil
 		evidence.PeerDownSeen = peerDown || len(s.obs.DownNodeIDs) > 0
 	})
@@ -1003,12 +1019,19 @@ func (s *redundancyStep) launchTables() (metav1.Condition, bool) {
 // started after the launch, the second one shows that it finished. The mark
 // is recorded again only when the queue halves, which keeps a long sync to a
 // few status writes.
-func (s *redundancyStep) syncWorkerFinished(key string, worker *garage.WorkerInfo) bool {
+//
+// count is false while the current node's Pod incarnation is unknown: a
+// Garage restart then cannot be told from a finished full sync, so the marks
+// are left alone and only an idle worker finishes.
+func (s *redundancyStep) syncWorkerFinished(key string, worker *garage.WorkerInfo, count bool) bool {
 	if worker.QueueLength == nil {
 		return false
 	}
 	evidence := s.next.Verification.Evidence
 	queue := *worker.QueueLength
+	if !count {
+		return worker.State.IsIdle() && queue == 0
+	}
 	mark, marked := evidence.SyncQueueMarks[key]
 	switch {
 	case !marked:
@@ -1024,6 +1047,34 @@ func (s *redundancyStep) syncWorkerFinished(key string, worker *garage.WorkerInf
 		return true
 	}
 	return evidence.SyncRestarts[key] >= 2
+}
+
+// resetSyncCounts drops the back-to-back full-sync marks and counts.
+func resetSyncCounts(evidence *garagev1beta2.RedundancyProofEvidence) {
+	evidence.SyncQueueMarks = nil
+	evidence.SyncRestarts = nil
+	evidence.SyncProcess = ""
+}
+
+// syncProcessKnown ties the back-to-back counts to the current node's Pod
+// incarnation and reports whether they may be updated this pass. A Garage
+// restart loses the running full sync with the process (../garage
+// src/table/sync.rs:478-488 keeps the todo list in memory only), and the new
+// process reuses the same worker IDs (src/util/background/worker.rs:83-84,
+// spawned in the same order at start) with zero counters (:91-93), so the
+// worker list alone cannot show it. Its own full sync starts 20 s later
+// (sync.rs:86), so counting restarts from the new incarnation stays sound.
+func (s *redundancyStep) syncProcessKnown(nodeID string) bool {
+	evidence := s.next.Verification.Evidence
+	process := s.in.NodeProcesses[nodeID]
+	if process == "" {
+		return false
+	}
+	if evidence.SyncProcess != process {
+		resetSyncCounts(evidence)
+		evidence.SyncProcess = process
+	}
+	return true
 }
 
 func setUint64(values *map[string]uint64, key string, value uint64) {
@@ -1055,6 +1106,7 @@ func (s *redundancyStep) syncTables() (metav1.Condition, bool) {
 		evidence.PeerDownSeen = true
 	}
 	busy, errored := false, false
+	count := s.syncProcessKnown(nodeID)
 	for _, key := range sortedKeysOf(evidence.SyncErrorBaselines) {
 		keyNode, workerID, ok := splitRedundancyWorkerKey(key)
 		if !ok || keyNode != nodeID {
@@ -1070,7 +1122,7 @@ func (s *redundancyStep) syncTables() (metav1.Condition, bool) {
 			// so the two clean observations cannot both precede it.
 			return s.relaunchTables()
 		}
-		if !s.syncWorkerFinished(key, worker) {
+		if !s.syncWorkerFinished(key, worker, count) {
 			busy = true
 		}
 		if worker.Errors > baseline {
@@ -1648,6 +1700,59 @@ func keepFreshRedundancyOnConflict(
 	return merged
 }
 
+// redundancyNodeProcesses resolves the Pod incarnation of the storage node
+// whose tables stage is running, for the back-to-back full-sync counts
+// (syncProcessKnown). Garage reports gethostname() as the node hostname
+// (../garage src/rpc/system.rs:868-869), which is the Pod name: the operator
+// sets no spec.hostname and no hostNetwork. Only a running Garage container
+// of a Pod labeled for this cluster counts; anything else leaves the node
+// out, and the proof then waits for idle sync workers as before. It reads the
+// API server, not the informer cache, so a restart is seen no later than the
+// full sync the new process starts 20 s after it boots (sync.rs:86).
+func (r *GarageClusterReconciler) redundancyNodeProcesses(
+	ctx context.Context,
+	cluster *garagev1beta2.GarageCluster,
+	status *garage.ClusterStatus,
+) map[string]string {
+	redundancy := cluster.Status.Redundancy
+	if redundancy == nil || redundancy.Verification == nil || redundancy.Verification.Evidence == nil ||
+		redundancy.Verification.CurrentNodeID == "" ||
+		redundancy.Verification.Evidence.NodeStage != garagev1beta2.RedundancyNodeStageTables || status == nil {
+		return nil
+	}
+	nodeID := canonicalGarageNodeID(redundancy.Verification.CurrentNodeID)
+	for _, node := range status.Nodes {
+		if canonicalGarageNodeID(node.ID) != nodeID || node.Hostname == nil || *node.Hostname == "" {
+			continue
+		}
+		pod := &corev1.Pod{}
+		if err := r.safetyReader().Get(ctx, client.ObjectKey{Namespace: cluster.Namespace, Name: *node.Hostname}, pod); err != nil {
+			logf.FromContext(ctx).V(1).Info("No Pod incarnation for redundancy verification",
+				"node", shortID(nodeID), "hostname", *node.Hostname, "error", err)
+			return nil
+		}
+		if process := garagePodProcess(pod, cluster.Name); process != "" {
+			return map[string]string{nodeID: process}
+		}
+		return nil
+	}
+	return nil
+}
+
+// garagePodProcess is "<pod UID>/<restart count>" of the running Garage
+// container of a Pod that belongs to the named cluster, or "".
+func garagePodProcess(pod *corev1.Pod, clusterName string) string {
+	if pod.Labels[labelCluster] != clusterName || !pod.DeletionTimestamp.IsZero() {
+		return ""
+	}
+	for _, container := range pod.Status.ContainerStatuses {
+		if container.Name == defaultAppName && container.State.Running != nil {
+			return fmt.Sprintf("%s/%d", pod.UID, container.RestartCount)
+		}
+	}
+	return ""
+}
+
 func (r *GarageClusterReconciler) redundancyNow() time.Time {
 	if r.redundancyClock != nil {
 		return r.redundancyClock()
@@ -1710,6 +1815,9 @@ func (r *GarageClusterReconciler) applyRedundancyStatus(
 			observed = false
 		}
 		in.LocalNodeIDs, in.ExternalNodeIDs = local, external
+	}
+	if observed {
+		in.NodeProcesses = r.redundancyNodeProcesses(ctx, cluster, responses.Status)
 	}
 	in.Observed = observed
 
