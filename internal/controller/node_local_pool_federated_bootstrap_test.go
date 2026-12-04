@@ -241,10 +241,11 @@ func TestFederatedNodeLocalPoolBootstrapFailsClosed(t *testing.T) {
 
 	t.Run("unreachable remote keeps the activation refused", func(t *testing.T) {
 		t.Parallel()
-		remote := newFederatedBootstrapRemote(t, federatedBootstrapLayout(1))
-		endpoint := remote.server.URL
-		remote.server.Close() // nothing listens at the configured endpoint
-		cluster := federatedBootstrapCluster(endpoint)
+		// Port 1 (tcpmux) is never served here, so the dial is refused. Closing
+		// an httptest server instead raced with the parallel subtests: the
+		// kernel could hand its freed port to another subtest's server, which
+		// then answered this "unreachable" remote.
+		cluster := federatedBootstrapCluster("http://127.0.0.1:1")
 		reconciler := federatedBootstrapReconciler(t, cluster)
 
 		err := reconciler.requireNodeLocalPoolActivationHeadroom(

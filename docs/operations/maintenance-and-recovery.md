@@ -21,6 +21,8 @@ kubectl delete garagenode garage-storage-a -n storage
 
 The annotation remains a cancellation request until the role enters its irreversible draining phase. Do not remove finalizers, delete the source Pod manually, or delete metadata/data PVCs while the proof is active.
 
+A suspended node (`spec.maintenance.suspended: true`, or a suspended parent `GarageCluster`) does not start draining: its layout stays frozen and `DrainPrepared` says the drain is paused. Clear the suspension to let the drain proceed.
+
 ## Wait for full redundancy
 
 After a node returns, a disk is replaced, or the layout changes, Garage can

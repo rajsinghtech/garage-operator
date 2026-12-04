@@ -563,7 +563,25 @@ func (r *GarageNodeReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// after the exact transaction is terminal.
 	drainPreparationRequested := node.Annotations[garagev1beta1.AnnotationDrain] == annotationTrue
 	if drainPreparationRequested {
-		if storageRolloutTransitionActive {
+		if suspendedBy := garageNodeDrainSuspendedBy(node, cluster); suspendedBy != "" {
+			// #696: spec.maintenance.suspended (and the parent/operator
+			// equivalents) freeze this node's layout reconciliation. Drain
+			// preparation removes the node's Garage role, so it must wait for the
+			// suspension to clear instead of running ahead of the maintenance
+			// gate below. Status observation is still read-only and allowed.
+			message := fmt.Sprintf("drain preparation is paused while %s; clear the suspension to let the operator remove this node's Garage role", suspendedBy)
+			if err := setGarageNodeDrainPreparedCondition(
+				ctx, r.Client, node, metav1.ConditionFalse,
+				garagev1beta1.ReasonNodeDrainPreparing, message,
+			); err != nil {
+				return ctrl.Result{}, err
+			}
+			if err := r.refreshDrainingGarageNodeLayoutMembership(ctx, node, cluster); err != nil {
+				return ctrl.Result{}, err
+			}
+			// Fall through: the maintenance block below records Suspended and
+			// returns without touching the workload or layout.
+		} else if storageRolloutTransitionActive {
 			message := "waiting for the parent managed pod rollout to finish before preparing this GarageNode for deletion"
 			if err := setGarageNodeDrainPreparedCondition(
 				ctx, r.Client, node, metav1.ConditionFalse,
@@ -594,11 +612,17 @@ func (r *GarageNodeReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				if exclErr := r.reconcileDrainAPIServiceExclusion(ctx, node, cluster); exclErr != nil {
 					return ctrl.Result{}, exclErr
 				}
+				if refreshErr := r.refreshDrainingGarageNodeLayoutMembership(ctx, node, cluster); refreshErr != nil {
+					return ctrl.Result{}, refreshErr
+				}
 				return ctrl.Result{RequeueAfter: RequeueAfterShort}, nil
 			}
 			if !prepared {
 				if exclErr := r.reconcileDrainAPIServiceExclusion(ctx, node, cluster); exclErr != nil {
 					return ctrl.Result{}, exclErr
+				}
+				if refreshErr := r.refreshDrainingGarageNodeLayoutMembership(ctx, node, cluster); refreshErr != nil {
+					return ctrl.Result{}, refreshErr
 				}
 				return ctrl.Result{RequeueAfter: RequeueAfterShort}, nil
 			}
@@ -615,6 +639,9 @@ func (r *GarageNodeReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			}
 			if exclErr := r.reconcileDrainAPIServiceExclusion(ctx, node, cluster); exclErr != nil {
 				return ctrl.Result{}, exclErr
+			}
+			if refreshErr := r.refreshDrainingGarageNodeLayoutMembership(ctx, node, cluster); refreshErr != nil {
+				return ctrl.Result{}, refreshErr
 			}
 			// A graceful cycle requested this same preparation and owns the final
 			// promotion + Delete step. Ordinary Auto/node-local-pool/manual preparation
@@ -3225,6 +3252,20 @@ func (r *GarageNodeReconciler) reconcileNode(
 		}
 	}
 
+	if needsUpdate && existingRole == nil &&
+		node.Annotations[garagev1beta1.AnnotationDrain] == annotationTrue {
+		// #696: a drain-requested node is leaving the layout. During a storage
+		// rollout prepare boundary the drain branch in Reconcile falls through
+		// to this ordinary path so the StatefulSet can publish its rollout
+		// acknowledgment; it must never (re)assign a role that drain preparation
+		// or an administrator already removed. Garage reports only the current
+		// committed version's roles here (upstream src/api/admin/layout.rs:29-48,
+		// Garage v2.6.0), so an absent role really is absent from the layout.
+		return fmt.Errorf(
+			"%w: GarageNode %s (%s) has %s=%q and holds no committed Garage layout role; refusing to assign one while it is draining",
+			errLayoutMutationPending, node.Name, shortID(nodeID), garagev1beta1.AnnotationDrain, annotationTrue,
+		)
+	}
 	if needsUpdate && layoutWritesBlocked(ctx) {
 		// A layout Follower never stages or applies a role, not even for its own
 		// nodes: Garage's staging area is last-writer-wins across sites, so a stage

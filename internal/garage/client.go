@@ -234,12 +234,46 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body any) (
 
 // doRequestWithQuery performs an HTTP request with query parameters to the Garage Admin API
 func (c *Client) doRequestWithQuery(ctx context.Context, method, path string, query map[string]string, body any) ([]byte, error) {
-	var bodyReader io.Reader
+	var jsonBody []byte
 	if body != nil {
-		jsonBody, err := json.Marshal(body)
+		var err error
+		jsonBody, err = json.Marshal(body)
 		if err != nil {
 			return nil, fmt.Errorf("failed to marshal request body: %w", err)
 		}
+	}
+	respBody, err := c.doRequestOnce(ctx, method, path, query, jsonBody, body != nil)
+	if isStaleConnectionTokenRejection(err) {
+		// #696: the Admin client reaches Garage through a ClusterIP Service.
+		// kube-proxy pins each pooled keep-alive TCP connection to the Pod it
+		// was first DNAT'd to, so a connection opened before a Pod left the
+		// Service (drain exclusion) keeps reaching that Pod. Once its role is
+		// removed, Garage drops its local admin_token rows (upstream
+		// src/table/sync.rs:107) and rejects the bearer token from that local
+		// copy (src/api/admin/api_server.rs:297-300, Garage v2.6.0). The
+		// rejection happens before the endpoint runs, so retrying any method
+		// once on a fresh connection is safe and lands on a current endpoint.
+		c.httpClient.CloseIdleConnections()
+		respBody, err = c.doRequestOnce(ctx, method, path, query, jsonBody, body != nil)
+	}
+	return respBody, err
+}
+
+// isStaleConnectionTokenRejection matches Garage's "Invalid bearer token"
+// 403, the answer a role-less node gives to a dynamic admin token. Upstream
+// (Garage v2.6.0): message set in src/api/admin/api_server.rs:286, raised as
+// CommonError::Forbidden ("Forbidden: {0}", src/api/common/common_error.rs:28-29,
+// HTTP 403 at :107), and serialized into the JSON body's "message" field by
+// src/api/admin/error.rs:98-101.
+func isStaleConnectionTokenRejection(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusForbidden &&
+		strings.Contains(apiErr.Message, "Invalid bearer token")
+}
+
+func (c *Client) doRequestOnce(ctx context.Context, method, path string, query map[string]string, jsonBody []byte, hasBody bool) ([]byte, error) {
+	var bodyReader io.Reader
+	if hasBody {
 		bodyReader = bytes.NewReader(jsonBody)
 	}
 
@@ -258,7 +292,7 @@ func (c *Client) doRequestWithQuery(ctx context.Context, method, path string, qu
 	}
 
 	req.Header.Set("Authorization", "Bearer "+c.adminToken)
-	if body != nil {
+	if hasBody {
 		req.Header.Set("Content-Type", "application/json")
 	}
 
