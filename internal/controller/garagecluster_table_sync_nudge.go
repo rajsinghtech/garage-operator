@@ -197,20 +197,18 @@ func (r *GarageClusterReconciler) nudgeStalledTableSync(
 	status *garage.ClusterStatus,
 	workers *garage.ListWorkersResponse,
 	now time.Time,
-) []string {
+) {
 	if launcher == nil || history == nil {
-		return nil
+		return
 	}
 	stalled := stalledTableSyncNodes(history, status, workers)
 	due := defaultTableSyncNudger.due(string(cluster.UID)+"/"+cluster.Namespace+"/"+cluster.Name, history.CurrentVersion, stalled, now)
 	log := logf.FromContext(ctx)
-	var nudged []string
 	for _, id := range due {
 		if err := launcher.LaunchRepair(ctx, id, garagev1beta1.RepairTypeTables); err != nil {
 			log.Info("Failed to nudge a stalled Garage table sync", "node", shortID(id), "error", err)
 			continue
 		}
-		nudged = append(nudged, id)
 		log.Info("Nudged a stalled Garage table sync with a Tables repair",
 			"node", shortID(id), "currentVersion", history.CurrentVersion,
 			"sync", history.UpdateTrackers[id].Sync)
@@ -219,5 +217,4 @@ func (r *GarageClusterReconciler) nudgeStalledTableSync(
 				"launched a Tables repair to restart the sync (Garage lost the layout-change wake-up)",
 			shortID(id), history.UpdateTrackers[id].Sync, history.CurrentVersion)
 	}
-	return nudged
 }
