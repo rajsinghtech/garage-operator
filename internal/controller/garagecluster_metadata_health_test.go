@@ -69,7 +69,7 @@ func workerJSON(id int, name, state string, errors, consecutive int, lastError s
 		id, name, state, errors, consecutive, last, q)
 }
 
-func healthyNodeWorkersJSON(remoteDBErrorPeer string) string {
+func healthyNodeWorkersJSON() string {
 	zero := 0
 	// A healthy peer of the corrupt node: its object sync logged
 	// "Sync error with <peer>: Remote error: DB error: ..." but still reached
@@ -77,7 +77,7 @@ func healthyNodeWorkersJSON(remoteDBErrorPeer string) string {
 	// block_ref sync once failed with a quorum error that only wraps the
 	// peer's DB error and has since recovered (consecutiveErrors 0).
 	quorumRemote := fmt.Sprintf(`Could not reach quorum of 2 (sets=Some(1)). 1 of 3 request succeeded, others returned errors: [%q, %q]`,
-		remoteDBErrorPeer[:16]+"…: Remote error: "+sqliteCorruptDBError,
+		metaNodeC[:16]+"…: Remote error: "+sqliteCorruptDBError,
 		"deadbeef…: Network error: Not connected: deadbeef")
 	return "[" + strings.Join([]string{
 		workerJSON(1, "object sync", `"idle"`, 0, 0, "", 0, &zero),
@@ -141,8 +141,8 @@ func metadataClusterStatus() *garage.ClusterStatus {
 func TestMetadataHealthy_CorruptSqliteNodeIsSurfaced(t *testing.T) {
 	t.Parallel()
 	body := `{"success":{` +
-		fmt.Sprintf("%q:%s,", metaNodeA, healthyNodeWorkersJSON(metaNodeC)) +
-		fmt.Sprintf("%q:%s,", metaNodeB, healthyNodeWorkersJSON(metaNodeC)) +
+		fmt.Sprintf("%q:%s,", metaNodeA, healthyNodeWorkersJSON()) +
+		fmt.Sprintf("%q:%s,", metaNodeB, healthyNodeWorkersJSON()) +
 		fmt.Sprintf("%q:%s", metaNodeC, corruptNodeWorkersJSON()) +
 		`},"error":{}}`
 	cluster := metadataHealthCluster()
@@ -202,8 +202,8 @@ func TestMetadataHealthy_CorruptSqliteNodeIsSurfaced(t *testing.T) {
 	// (consecutiveErrors resets on success, src/util/background/worker.rs:186-190;
 	// lastError is kept).
 	recovered := `{"success":{` +
-		fmt.Sprintf("%q:%s,", metaNodeA, healthyNodeWorkersJSON(metaNodeC)) +
-		fmt.Sprintf("%q:%s,", metaNodeB, healthyNodeWorkersJSON(metaNodeC)) +
+		fmt.Sprintf("%q:%s,", metaNodeA, healthyNodeWorkersJSON()) +
+		fmt.Sprintf("%q:%s,", metaNodeB, healthyNodeWorkersJSON()) +
 		fmt.Sprintf("%q:[%s]", metaNodeC, workerJSON(14, metadataSnapshotWorkerName, `"idle"`, 5511, 0, sqliteCorruptDBError, 600, nil)) +
 		`},"error":{}}`
 	applyMetadataHealthCondition(rec, cluster, listWorkersFixture(t, recovered), status, nil)
