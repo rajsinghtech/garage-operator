@@ -242,6 +242,13 @@ const (
 	// Only a completed active verification sets it True. It is informational
 	// and never gates Ready. See docs/design/2026-10-06-full-redundancy-status-design.md.
 	ConditionFullyReplicated = "FullyReplicated"
+	// ConditionMetadataHealthy reports whether every Garage node's metadata
+	// background workers (table sync, Merkle updaters, metadata snapshots) are
+	// running without persistent errors (#604). False names each node whose
+	// workers keep failing, for example on a corrupt metadata DB. It is read
+	// from the ListWorkers call the status pass already makes, is
+	// informational, and never gates Ready.
+	ConditionMetadataHealthy = "MetadataHealthy"
 )
 
 // Condition reasons for the cluster-health surface.
