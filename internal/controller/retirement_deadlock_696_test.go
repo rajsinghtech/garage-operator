@@ -143,7 +143,8 @@ func TestStorageRolloutReplacesPodWhileExemptRetiringNodesExist(t *testing.T) {
 		APIVersion: appsv1.SchemeGroupVersion.String(), Kind: kindStatefulSet,
 		Name: statefulSet.Name, UID: statefulSet.UID, Controller: ptrTo(true),
 	}}
-	objects := []client.Object{cluster, node, statefulSet, pod, &corev1.PersistentVolumeClaim{
+	objects := make([]client.Object, 0, 8)
+	objects = append(objects, cluster, node, statefulSet, pod, &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: testSMBMetadataPVC, Namespace: cluster.Namespace, UID: testPVCUID},
 	}, &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
@@ -156,7 +157,7 @@ func TestStorageRolloutReplacesPodWhileExemptRetiringNodesExist(t *testing.T) {
 		},
 		Immutable: ptrTo(true),
 		Data:      map[string]string{configFileName: configBody},
-	}}
+	})
 	objects = append(objects, issue696ExemptRetiringNodes(cluster.Namespace, cluster.Name)...)
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).
 		WithStatusSubresource(&garagev1beta2.GarageCluster{}).
@@ -241,7 +242,8 @@ func TestStorageRolloutRecoveryIgnoresExemptRetiringNodes(t *testing.T) {
 		Name: testSMBMetadataPVC, Namespace: namespace, UID: testPVCUID,
 		Finalizers: []string{storageRolloutPVCFinalizer(cluster)},
 	}}
-	objects := []client.Object{cluster, node, statefulSet, pod, claim}
+	objects := make([]client.Object, 0, 9)
+	objects = append(objects, cluster, node, statefulSet, pod, claim)
 	// Each retiring node keeps its StatefulSet: the lost source is fenced to
 	// zero replicas (no pod) and the drained node still runs a role-less pod.
 	for _, retiring := range issue696ExemptRetiringNodes(namespace, cluster.Name) {
