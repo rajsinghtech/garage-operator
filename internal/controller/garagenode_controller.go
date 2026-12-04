@@ -576,7 +576,7 @@ func (r *GarageNodeReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			); err != nil {
 				return ctrl.Result{}, err
 			}
-			if err := r.refreshDrainingGarageNodeLayoutMembership(ctx, node, cluster); err != nil {
+			if err := r.refreshDrainingGarageNodeObservation(ctx, node, cluster); err != nil {
 				return ctrl.Result{}, err
 			}
 			// Fall through: the maintenance block below records Suspended and
@@ -612,7 +612,7 @@ func (r *GarageNodeReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				if exclErr := r.reconcileDrainAPIServiceExclusion(ctx, node, cluster); exclErr != nil {
 					return ctrl.Result{}, exclErr
 				}
-				if refreshErr := r.refreshDrainingGarageNodeLayoutMembership(ctx, node, cluster); refreshErr != nil {
+				if refreshErr := r.refreshDrainingGarageNodeObservation(ctx, node, cluster); refreshErr != nil {
 					return ctrl.Result{}, refreshErr
 				}
 				return ctrl.Result{RequeueAfter: RequeueAfterShort}, nil
@@ -621,7 +621,7 @@ func (r *GarageNodeReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				if exclErr := r.reconcileDrainAPIServiceExclusion(ctx, node, cluster); exclErr != nil {
 					return ctrl.Result{}, exclErr
 				}
-				if refreshErr := r.refreshDrainingGarageNodeLayoutMembership(ctx, node, cluster); refreshErr != nil {
+				if refreshErr := r.refreshDrainingGarageNodeObservation(ctx, node, cluster); refreshErr != nil {
 					return ctrl.Result{}, refreshErr
 				}
 				return ctrl.Result{RequeueAfter: RequeueAfterShort}, nil
@@ -640,7 +640,7 @@ func (r *GarageNodeReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			if exclErr := r.reconcileDrainAPIServiceExclusion(ctx, node, cluster); exclErr != nil {
 				return ctrl.Result{}, exclErr
 			}
-			if refreshErr := r.refreshDrainingGarageNodeLayoutMembership(ctx, node, cluster); refreshErr != nil {
+			if refreshErr := r.refreshDrainingGarageNodeObservation(ctx, node, cluster); refreshErr != nil {
 				return ctrl.Result{}, refreshErr
 			}
 			// A graceful cycle requested this same preparation and owns the final

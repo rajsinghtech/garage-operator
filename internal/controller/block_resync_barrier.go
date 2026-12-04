@@ -1055,8 +1055,24 @@ func liveManagedGarageNodePodUID(
 	cluster *garagev1beta2.GarageCluster,
 	node *garagev1beta1.GarageNode,
 ) (string, bool, error) {
-	if node.Spec.External != nil || node.Status.ObservedPodUID == "" ||
-		node.Status.ObservedGeneration != node.Generation || !node.Status.Connected {
+	if node.Spec.External != nil || node.Status.ObservedPodUID == "" || !node.Status.Connected {
+		return "", false, nil
+	}
+	// This check maps a Garage identity to the exact live Pod serving it. For
+	// an ordinary member, observedGeneration == generation also proves the
+	// node's current spec was reconciled. A drain-requested node is never
+	// reconciled to a new spec (Reconcile's drain branch returns before the
+	// workload path, and an active storage drain freezes the StatefulSet), so
+	// requiring it there made any spec edit after suspension or drain start
+	// leave the drain target itself "unverified" forever (#696). Its identity
+	// binding does not depend on the generation: spec.nodeId is immutable
+	// (api/v1beta1/garagenode_webhook.go:199-200), and the drain path records
+	// observedPodUid only after the exact Pod's GetNodeInfo(self) answered the
+	// node's durable ID (refreshDrainingGarageNodeObservation; upstream
+	// src/api/admin/node.rs:17-32, Garage v2.6.0). The Pod UID match below is
+	// still required, so a restarted Pod is unverified until it is re-proved.
+	if node.Status.ObservedGeneration != node.Generation &&
+		node.Annotations[garagev1beta1.AnnotationDrain] != annotationTrue {
 		return "", false, nil
 	}
 	if isNodeLocalPoolBacked(node) {
