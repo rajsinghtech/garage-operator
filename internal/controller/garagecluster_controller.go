@@ -7420,6 +7420,14 @@ func (r *GarageClusterReconciler) addRemoteNodesToLayoutLocked(
 		return peers
 	}
 
+	// Checked before the join wait below: a joining site with a different
+	// factor would otherwise wait forever for a layout Garage rejects.
+	if err := requireMatchingFederatedReplicationFactor(cluster, layout, remoteLayout); err != nil {
+		emitLayoutEvent(r.EventRecorder, cluster, corev1.EventTypeWarning, eventReasonFederationReplicationFactorMismatch,
+			"federated import from %s refused: %v", remote.Name, err)
+		return err
+	}
+
 	// A site whose Garage has never committed a layout must not commit one of
 	// its own by importing remote roles while any remote site already has a
 	// committed layout: the two version-1 layouts would differ and Garage would
