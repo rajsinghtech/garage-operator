@@ -434,7 +434,7 @@ func TestRefreshDrainingGarageNodeLayoutMembership(t *testing.T) {
 	if garageNodeExemptFromAdminAndRolloutProof(node) {
 		t.Fatal("precondition: stale InLayout=true must not be exempt")
 	}
-	if err := reconciler.refreshDrainingGarageNodeLayoutMembership(ctx, node, cluster); err != nil {
+	if err := reconciler.refreshDrainingGarageNodeObservation(ctx, node, cluster); err != nil {
 		t.Fatal(err)
 	}
 	stored := &garagev1beta1.GarageNode{}
@@ -454,7 +454,7 @@ func TestRefreshDrainingGarageNodeLayoutMembership(t *testing.T) {
 	// A committed role (for example a staged removal not yet applied) reads as
 	// in-layout again, so the exemption is never granted on stale evidence.
 	roles.Store([]garage.LayoutRole{{ID: issue696RetiredID, Zone: testNodeZone}})
-	if err := reconciler.refreshDrainingGarageNodeLayoutMembership(ctx, stored, cluster); err != nil {
+	if err := reconciler.refreshDrainingGarageNodeObservation(ctx, stored, cluster); err != nil {
 		t.Fatal(err)
 	}
 	if err := kubeClient.Get(ctx, clientKey(node), stored); err != nil {
