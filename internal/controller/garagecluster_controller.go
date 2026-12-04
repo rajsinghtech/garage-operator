@@ -4653,6 +4653,10 @@ func (r *GarageClusterReconciler) updateStatusFromCluster(ctx context.Context, c
 	} else {
 		clearBlockResyncStatus(&cluster.Status)
 	}
+	// MetadataHealthy (#604): per-node metadata worker failures, read from the
+	// ListWorkers answer above. Informational; never gates Ready.
+	applyMetadataHealthCondition(r.EventRecorder, cluster, redundancyResponses.Workers,
+		observedClusterStatus, capacitylessGatewayNodeIDs(observedClusterStatus))
 	// Full-redundancy verification (#474): computed into the in-memory status
 	// so it rides the single status write below.
 	redundancyBase := redundancyStatusSnapshot(cluster)

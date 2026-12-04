@@ -23,12 +23,83 @@ Check the most specific condition:
 | `StorageScaleDownBlocked=True` | Scale-down would violate `replication.factor` | Add capacity or lower factor through the documented migration, not a forced delete |
 | `StorageRolloutReady=False` | One identity-bearing Pod is in an OnDelete handoff | Inspect `status.storageRollout` and exact Pod/PVC UIDs |
 | `QuorumAtRisk=True` | One or more partitions lack write quorum | Restore reachable storage nodes or follow Garage recovery; do not edit layout casually |
+| `MetadataHealthy=False` | A node's metadata workers keep failing, usually a corrupt metadata DB. It does not change `Ready`, because the other nodes still serve S3 | See [A node has a corrupt metadata DB](#a-node-has-a-corrupt-metadata-db) |
 | `DiscoveryCompatible=False` | A running Garage is v2.3.0 or v2.4.0, which panic at start when `spec.discovery` is configured | Set `spec.image` to v2.4.1 or newer, or disable `spec.discovery`; check `kubectl logs <pod> --previous` for a rustls `CryptoProvider` panic |
 | `PublicEndpointReady=False` | RPC endpoint cannot be derived or is invalid | Configure per-node routable endpoint or correct the Service |
 | `ManagementHandleReady=False` | External Admin API is unreachable | Check URL, token Secret, NetworkPolicy, DNS, and TLS proxy |
 | `GatewayConnected=False` | Edge/gateway RPC connection is not established | Check both directions and every gateway endpoint |
 | `OperatorAdminTokenReady=False` | Reason `ManagedPodsNotReady`: no managed Garage Pod is Ready, or the operator is creating or replacing its token, which waits for every Pod. A single missing or stopped Pod does not cause it | Restore the Pod or GarageNode named in the message. Once the dynamic token is in use, GarageKey and GarageBucket reconciliation waits until then; before that (reason `Provisioning`) they keep working on the static token. For `NotVerified` or `Provisioning`, the underlying error is in the cluster's `OperatorAdminTokenNotReady` events |
 | `StaticCredentialsRotationPending=True` | The admin or metrics token source Secret changed (for example a scheduled External Secrets rotation) while a Garage Pod was down, Pending, or rolling, so the operator's table-backed credential is not yet ready on every process | Nothing to restore: the operator keeps the pinned snapshot and adopts the new token once `OperatorAdminTokenReady` is `True` on every running Pod. Bring back the Pod named in `OperatorAdminTokenReady` to finish sooner |
+
+## A node has a corrupt metadata DB
+
+A node whose Garage metadata DB is corrupt keeps S3 working through the other
+nodes' quorum, so `Ready`, `QuorumAtRisk` and `PeerUnreachable` stay green.
+The `MetadataHealthy` condition catches it. The operator reads each node's
+background workers from the `ListWorkers` call it already makes, and sets
+`MetadataHealthy=False` when:
+
+- reason `DatabaseErrors`: a worker on the node has failed at least 10 times
+  in a row with an error from that node's own DB (`DB error: ...`, for example
+  `Sqlite: database disk image is malformed` or `LMDB: MDB_CORRUPTED`). A DB
+  error that a peer passed back (`Remote error: DB error: ...`) doesn't count
+  against the node that logged it.
+- reason `WorkerErrors`: the node's `Metadata snapshot worker` or a
+  `<table> Merkle` worker has failed at least 20 times in a row with another
+  error, for example a full snapshot directory.
+
+The message names each node by hostname and node ID, lists its failing
+workers and quotes the error. The operator also emits a `MetadataUnhealthy`
+Warning event when the condition turns `False` or its message changes, and a
+`MetadataHealthy` Normal event once every node is clean again. A worker counts
+as recovered after its next success, because Garage resets the consecutive
+error count then.
+
+```bash
+kubectl get garagecluster garage -n storage \
+  -o jsonpath='{.status.conditions[?(@.type=="MetadataHealthy")]}{"\n"}'
+kubectl get events -n storage --field-selector reason=MetadataUnhealthy
+kubectl exec -n storage <pod> -- /garage worker list
+```
+
+Recover the node in place with Garage's
+[corrupted metadata procedure](https://garagehq.deuxfleurs.fr/documentation/operations/recovering/#corrupted_meta).
+It keeps the node ID and layout role, so no data blocks move. Garage's
+options are:
+
+1. **Resync from the other nodes.** With replication factor 2 or 3, delete the
+   DB file (`db.sqlite`, `db.lmdb` or `db.fjall`) under the metadata
+   directory, start Garage and run a full table repair.
+2. **Restore a Garage snapshot.** With `metadata_auto_snapshot_interval` set
+   (`spec.storage.metadataAutoSnapshotInterval` or the `GarageNode` override), copy
+   one from `<metadata_dir>/snapshots` over the DB file, start Garage and run
+   a full table repair. Only changes since the snapshot are resynced.
+3. **Restore a filesystem snapshot** (ZFS, BTRFS). A snapshot taken during a
+   write may be corrupt too.
+
+Keep `node_key` and `node_key.pub`, or the node comes back as a new identity.
+Garage must be stopped while you swap the file:
+
+- **Node-local pool member:** use the service hold, with
+  `node-local-out-of-service-acknowledge-unverified`, as described in
+  [a node whose own metadata DB is corrupt](../node-local-pools.md#a-node-whose-own-metadata-db-is-corrupt).
+- **StatefulSet-backed storage node:** set `spec.maintenance.suspended: true`
+  on that `GarageNode`, scale its StatefulSet to 0, and swap the file from a
+  temporary Pod that mounts the node's metadata PVC. Delete that Pod and clear
+  the suspension. The operator scales the StatefulSet back to one replica.
+
+Then start the full table repair on every node, which is upstream's
+`garage repair -a --yes tables`:
+
+```bash
+kubectl annotate garagecluster garage -n storage --overwrite \
+  garage.rajsingh.info/trigger-repair=Tables
+```
+
+Watch `MetadataHealthy` return to `True`, then set `verify-redundancy` and
+wait for `FullyReplicated=True/Verified`. Upstream also documents
+[metadata snapshotting](https://garagehq.deuxfleurs.fr/documentation/operations/durability-repairs/#metadata-snapshotting).
+Set `spec.storage.metadataAutoSnapshotInterval` (Garage requires at least 10 minutes) before you need it.
 
 ## Bucket or key is stuck
 
