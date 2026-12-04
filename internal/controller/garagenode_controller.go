@@ -27,6 +27,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -134,6 +135,9 @@ type GarageNodeReconciler struct {
 	managedNodeIDGetter func(context.Context, *garagev1beta1.GarageNode, *garagev1beta2.GarageCluster) (string, error)
 	// Test seam for the cycle replacement's per-node layout sync proof.
 	cycleLayoutHistoryGetter func(context.Context, *garagev1beta2.GarageCluster) (*garage.LayoutHistoryResponse, error)
+	// observationReads rate-limits the end-of-pass observed-status refresh's
+	// own Admin reads per GarageNode UID (see garagenode_observation.go).
+	observationReads sync.Map
 }
 
 func (r *GarageNodeReconciler) nodeLocalPoolReader() client.Reader {
@@ -151,7 +155,9 @@ func (r *GarageNodeReconciler) nodeLocalPoolReader() client.Reader {
 // +kubebuilder:rbac:groups=core,resources=nodes,verbs=get;list;watch
 // +kubebuilder:rbac:groups=core,resources=persistentvolumeclaims,verbs=get;list;watch;create;update;patch;delete
 
-func (r *GarageNodeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+// reconcileGarageNode is one GarageNode pass. Reconcile wraps it so every pass,
+// whichever branch returns, ends with refreshGarageNodeObservation.
+func (r *GarageNodeReconciler) reconcileGarageNode(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
 	node := &garagev1beta1.GarageNode{}
@@ -188,6 +194,7 @@ func (r *GarageNodeReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if canonicalNodeID := canonicalGarageNodeID(node.Status.NodeID); canonicalNodeID != node.Status.NodeID {
 		apply := func() { node.Status.NodeID = canonicalNodeID }
 		apply()
+		markGarageNodeObservationWritten(ctx)
 		if err := UpdateStatusWithRetry(ctx, r.Client, node, apply); err != nil {
 			return ctrl.Result{}, fmt.Errorf("canonicalizing GarageNode status.nodeId: %w", err)
 		}
@@ -576,9 +583,6 @@ func (r *GarageNodeReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			); err != nil {
 				return ctrl.Result{}, err
 			}
-			if err := r.refreshDrainingGarageNodeObservation(ctx, node, cluster); err != nil {
-				return ctrl.Result{}, err
-			}
 			// Fall through: the maintenance block below records Suspended and
 			// returns without touching the workload or layout.
 		} else if storageRolloutTransitionActive {
@@ -612,17 +616,11 @@ func (r *GarageNodeReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				if exclErr := r.reconcileDrainAPIServiceExclusion(ctx, node, cluster); exclErr != nil {
 					return ctrl.Result{}, exclErr
 				}
-				if refreshErr := r.refreshDrainingGarageNodeObservation(ctx, node, cluster); refreshErr != nil {
-					return ctrl.Result{}, refreshErr
-				}
 				return ctrl.Result{RequeueAfter: RequeueAfterShort}, nil
 			}
 			if !prepared {
 				if exclErr := r.reconcileDrainAPIServiceExclusion(ctx, node, cluster); exclErr != nil {
 					return ctrl.Result{}, exclErr
-				}
-				if refreshErr := r.refreshDrainingGarageNodeObservation(ctx, node, cluster); refreshErr != nil {
-					return ctrl.Result{}, refreshErr
 				}
 				return ctrl.Result{RequeueAfter: RequeueAfterShort}, nil
 			}
@@ -639,9 +637,6 @@ func (r *GarageNodeReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			}
 			if exclErr := r.reconcileDrainAPIServiceExclusion(ctx, node, cluster); exclErr != nil {
 				return ctrl.Result{}, exclErr
-			}
-			if refreshErr := r.refreshDrainingGarageNodeObservation(ctx, node, cluster); refreshErr != nil {
-				return ctrl.Result{}, refreshErr
 			}
 			// A graceful cycle requested this same preparation and owns the final
 			// promotion + Delete step. Ordinary Auto/node-local-pool/manual preparation
@@ -3145,6 +3140,7 @@ func (r *GarageNodeReconciler) reconcileNode(
 			}
 		}
 		apply()
+		markGarageNodeObservationWritten(ctx)
 		if err := UpdateStatusWithRetry(ctx, r.Client, node, apply); err != nil {
 			return fmt.Errorf("persisting first discovered Garage node ID before layout mutation: %w", err)
 		}
@@ -3442,6 +3438,7 @@ func (r *GarageNodeReconciler) invalidateManagedGarageNodeIdentityObservation(
 		node.Status.ObservedGeneration = 0
 	}
 	apply()
+	markGarageNodeObservationWritten(ctx)
 	return UpdateStatusWithRetry(ctx, r.Client, node, apply)
 }
 
@@ -4062,13 +4059,16 @@ func (r *GarageNodeReconciler) discoverNodeIdentityDirect(
 		return nil, fmt.Errorf("managed Pod %s no longer owns queried IP %s", pod.Name, podIPs[0])
 	}
 	log.Info("Discovered node ID from exact direct Pod self response", "nodeID", info.NodeID, "podIP", podIPs[0], "podUID", pod.UID)
-	return &managedPodIdentity{
+	identity := &managedPodIdentity{
 		nodeID:         info.NodeID,
 		podIP:          podIPs[0],
 		podUID:         pod.UID,
 		dbEngine:       info.DBEngine,
 		garageFeatures: append([]string(nil), info.GarageFeatures...),
-	}, nil
+	}
+	// The end-of-pass observation reuses this proof instead of re-probing.
+	recordGarageNodeIdentityProof(ctx, node, identity)
+	return identity, nil
 }
 
 // validateManagedObservedIdentityFallback permits an offline status.nodeId only
@@ -4835,6 +4835,7 @@ func (r *GarageNodeReconciler) updateStatusFromGarage(
 		meta.SetStatusCondition(&node.Status.Conditions, condition)
 	}
 	apply()
+	markGarageNodeObservationWritten(ctx)
 
 	if err := UpdateStatusWithRetry(ctx, r.Client, node, apply); err != nil {
 		return ctrl.Result{}, err

@@ -189,7 +189,7 @@ func TestRefreshDrainingGarageNodeObservationReprovesRestartedPod(t *testing.T) 
 		t.Fatal("precondition: the stale status must leave the drain target unverified")
 	}
 
-	if err := reconciler.refreshDrainingGarageNodeObservation(ctx, before, cluster); err != nil {
+	if err := reconciler.refreshGarageNodeObservation(ctx, before, cluster); err != nil {
 		t.Fatal(err)
 	}
 	stored := &garagev1beta1.GarageNode{}
@@ -251,7 +251,7 @@ func TestRefreshDrainingGarageNodeObservationRejectsForeignSelfIdentity(t *testi
 	if err := kube.Get(ctx, client.ObjectKeyFromObject(node), current); err != nil {
 		t.Fatal(err)
 	}
-	if err := reconciler.refreshDrainingGarageNodeObservation(ctx, current, cluster); err != nil {
+	if err := reconciler.refreshGarageNodeObservation(ctx, current, cluster); err != nil {
 		t.Fatal(err)
 	}
 	stored := &garagev1beta1.GarageNode{}

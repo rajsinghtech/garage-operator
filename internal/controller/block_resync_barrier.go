@@ -1068,7 +1068,7 @@ func liveManagedGarageNodePodUID(
 	// binding does not depend on the generation: spec.nodeId is immutable
 	// (api/v1beta1/garagenode_webhook.go:199-200), and the drain path records
 	// observedPodUid only after the exact Pod's GetNodeInfo(self) answered the
-	// node's durable ID (refreshDrainingGarageNodeObservation; upstream
+	// node's durable ID (refreshGarageNodeObservation; upstream
 	// src/api/admin/node.rs:17-32, Garage v2.6.0). The Pod UID match below is
 	// still required, so a restarted Pod is unverified until it is re-proved.
 	if node.Status.ObservedGeneration != node.Generation &&
