@@ -26,6 +26,11 @@ The chart is `oci://ghcr.io/rajsinghtech/charts/garage-operator`. The commented 
 | `defaultGarageImage` | empty | Default for Garage CRs omitting `spec.image` |
 | `resources.requests.memory` | `128Mi` | `256Mi` is recommended for stable operation at larger resource counts |
 | `clusterDomain` | `cluster.local` | Override for custom Kubernetes DNS domains. Renders as the operator's `--cluster-domain` flag (also settable as the `CLUSTER_DOMAIN` env var for non-Helm installs). See [troubleshooting](../operations/troubleshooting.md#bucketkeytoken-stuck-pending-with-a-clusternotready-condition-mentioning-dns) if bucket/key/token resources stay `Pending` with a DNS error. |
+| `extraArgs` | `[]` | Extra arguments for the manager container, rendered after the chart's own |
+| `extraEnv` | `[]` | Extra environment variables for the manager container |
+| `extraVolumes` | `[]` | Extra volumes for the operator Pod |
+| `extraVolumeMounts` | `[]` | Extra volume mounts for the manager container |
+| `extraContainers` | `[]` | Extra containers for the operator Pod |
 
 ## Scope and COSI
 

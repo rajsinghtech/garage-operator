@@ -388,6 +388,30 @@ jobs:
             exit 1
           fi
 
+      - name: Verify operator pod extras
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Without webhooks the chart renders no volume or mount of its own.
+          rendered="$(helm template ${{ env.CHART_NAME }} charts/${{ env.CHART_NAME }} \
+            --set webhooks.enabled=false \
+            --set 'extraArgs={--metrics-cert-path=/certs}' \
+            --set 'extraEnv[0].name=GOMEMLIMIT' \
+            --set 'extraEnv[0].value=200MiB' \
+            --set 'extraVolumes[0].name=metrics-certs' \
+            --set 'extraVolumes[0].secret.secretName=metrics-cert' \
+            --set 'extraVolumeMounts[0].name=metrics-certs' \
+            --set 'extraVolumeMounts[0].mountPath=/certs' \
+            --set 'extraContainers[0].name=proxy' \
+            --set 'extraContainers[0].image=example.com/proxy:1' \
+            --show-only templates/deployment.yaml)"
+          # extraArgs follow the chart's own arguments.
+          test "$(grep -B1 '^        env:$' <<<"$rendered" | head -n 1)" = '        - --metrics-cert-path=/certs'
+          grep -A1 '^        - name: GOMEMLIMIT$' <<<"$rendered" | grep -q '^          value: 200MiB$'
+          grep -A1 '^        volumeMounts:$' <<<"$rendered" | grep -q '^        - mountPath: /certs$'
+          grep -A1 '^      volumes:$' <<<"$rendered" | grep -q '^      - name: metrics-certs$'
+          grep -B1 '^        name: proxy$' <<<"$rendered" | grep -q '^      - image: example.com/proxy:1$'
+
       - name: Verify Ingress and Gateway API exposure are opt-in
         shell: bash
         run: |

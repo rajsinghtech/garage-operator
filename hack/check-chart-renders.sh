@@ -53,6 +53,7 @@ cases=(
     "scheduling|--set replicaCount=2 --set priorityClassName=system-cluster-critical --set nodeSelector.kubernetes\\.io/os=linux --set tolerations[0].operator=Exists --set topologySpreadConstraints[0].maxSkew=1 --set topologySpreadConstraints[0].topologyKey=kubernetes.io/hostname --set topologySpreadConstraints[0].whenUnsatisfiable=ScheduleAnyway --set-string image.digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --set imagePullSecrets[0].name=regcred --set fullnameOverride=go"
     "metrics-off|--set metrics.enabled=false --set prometheusRules.enabled=true"
     "crds-off|--set crds.install=false"
+    "extras|--set extraArgs={--metrics-cert-path=/certs} --set extraEnv[0].name=GOMEMLIMIT --set extraEnv[0].value=200MiB --set extraVolumes[0].name=metrics-certs --set extraVolumes[0].secret.secretName=metrics-cert --set extraVolumeMounts[0].name=metrics-certs --set extraVolumeMounts[0].mountPath=/certs --set extraContainers[0].name=proxy --set extraContainers[0].image=example.com/proxy:1"
 )
 
 failed=0
