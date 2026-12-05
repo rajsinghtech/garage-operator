@@ -207,6 +207,41 @@ data key directly.
 
 The source `GarageKey` and generated Secret remain in the same namespace. Use External Secrets, Reflector, or another controlled copy mechanism when a workload in another namespace needs the credentials.
 
+### Sync credentials to an external backend
+
+To push the credentials into Vault or another backend that [External Secrets](https://external-secrets.io/) supports, GitOps a user-managed [`PushSecret`](https://external-secrets.io/latest/api/pushsecret/) alongside the `GarageKey`. Do not add an ownerReference from the key to the `PushSecret`: Kubernetes garbage collection can race with External Secrets honoring `deletionPolicy: Delete`.
+
+This example selects the generated Secret and pushes only `access-key-id` and `secret-access-key`. To drop `endpoint`, `host`, `scheme`, and `region` from the Secret itself, set `secretTemplate.includeEndpoint` and `includeRegion` to `false`. If you renamed the data keys in `secretTemplate`, use those names as `secretKey`. The same pattern works for a `GarageAdminToken`.
+
+```yaml
+apiVersion: external-secrets.io/v1alpha1
+kind: PushSecret
+metadata:
+  name: app-key-vault
+  namespace: storage
+spec:
+  deletionPolicy: Delete
+  secretStoreRefs:
+    - name: vault-backend
+      kind: SecretStore
+  selector:
+    secret:
+      name: app-s3-credentials
+  data:
+    - match:
+        secretKey: access-key-id
+        remoteRef:
+          remoteKey: apps/storage/app-key
+          property: access-key-id
+    - match:
+        secretKey: secret-access-key
+        remoteRef:
+          remoteKey: apps/storage/app-key
+          property: secret-access-key
+```
+
+Point `selector.secret.name` at `secretTemplate.name`, or at the GarageKey name when that field is unset. The name is also recorded in `status.secretRef`.
+
 Inspect readiness and Secret references without printing the Secret value into logs:
 
 ```bash

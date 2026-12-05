@@ -628,7 +628,7 @@ team-b/
   GarageKey: team-b-key         (clusterRef.namespace: storage-admin)
 ```
 
-The Secret a `GarageKey` or `GarageAdminToken` generates is always written to the resource's own namespace. To use it elsewhere, copy it with a tool like [External Secrets](https://external-secrets.io/) or [Reflector](https://github.com/emberstack/kubernetes-reflector).
+The Secret a `GarageKey` or `GarageAdminToken` generates is always written to the resource's own namespace. To use it elsewhere, copy it with a tool like [External Secrets](https://external-secrets.io/) or [Reflector](https://github.com/emberstack/kubernetes-reflector). To push credentials to an external backend such as Vault, see [Sync credentials to an external backend](../how-to/buckets-and-credentials.md#sync-credentials-to-an-external-backend).
 
 ## GarageReplication
 
