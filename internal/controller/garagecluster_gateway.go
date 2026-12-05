@@ -586,17 +586,10 @@ func (r *GarageClusterReconciler) reconcileGatewayTombstones(ctx context.Context
 		log.V(1).Info("Waiting to resolve canonical layout owner before gateway tombstone cleanup", "reason", err.Error())
 		return
 	}
-	release, err := acquireLayoutMutation(r.layoutMutationCoordinator(), layoutOwner)
-	if err != nil {
-		log.V(1).Info("Waiting to inspect gateway tombstones behind another layout writer", "reason", err.Error())
-		return
-	}
-	defer release()
-	if err := requireSettledLayoutHistory(ctx, layoutClient); err != nil {
-		log.V(1).Info("Waiting for settled layout history before gateway tombstone cleanup", "reason", err.Error())
-		return
-	}
 
+	// Inspect the layout without the coordinator. A healthy gateway tier has
+	// no tombstones to remove and must not contend with GarageNode or import
+	// writers just to confirm that.
 	layout, err := layoutClient.GetClusterLayout(ctx)
 	if err != nil {
 		log.V(1).Info("Skipping gateway tombstone cleanup (could not fetch layout)", "error", err)
@@ -665,9 +658,17 @@ func (r *GarageClusterReconciler) reconcileGatewayTombstones(ctx context.Context
 	)
 
 	if len(stale) == 0 {
-		if len(cluster.Status.PendingGatewayTombstones) > 0 {
-			cluster.Status.PendingGatewayTombstones = nil
+		if len(cluster.Status.PendingGatewayTombstones) == 0 {
+			meta.RemoveStatusCondition(&cluster.Status.Conditions, garagev1beta1.ConditionGatewayTombstones)
+			return
 		}
+		// A previous Apply is still converging. History is a read; do not drop
+		// the durable pending targets until the new version has settled.
+		if err := requireSettledLayoutHistory(ctx, layoutClient); err != nil {
+			log.V(1).Info("Waiting for settled layout history before clearing gateway tombstones", "reason", err.Error())
+			return
+		}
+		cluster.Status.PendingGatewayTombstones = nil
 		meta.RemoveStatusCondition(&cluster.Status.Conditions, garagev1beta1.ConditionGatewayTombstones)
 		return
 	}
@@ -694,6 +695,63 @@ func (r *GarageClusterReconciler) reconcileGatewayTombstones(ctx context.Context
 		log.Info("Stale gateway entries pending", "count", len(stale), "autoApply", autoApply, "layoutFollower", follower)
 		return
 	}
+
+	release, err := acquireLayoutMutation(r.layoutMutationCoordinator(), layoutOwner)
+	if err != nil {
+		log.V(1).Info("Waiting to remove gateway tombstones behind another layout writer", "reason", err.Error())
+		return
+	}
+	defer release()
+	if err := requireSettledLayoutHistory(ctx, layoutClient); err != nil {
+		log.V(1).Info("Waiting for settled layout history before gateway tombstone cleanup", "reason", err.Error())
+		return
+	}
+	layout, err = layoutClient.GetClusterLayout(ctx)
+	if err != nil {
+		log.V(1).Info("Skipping gateway tombstone cleanup (could not re-read layout under the coordinator)", "error", err)
+		return
+	}
+	status, err = layoutClient.GetClusterStatus(ctx)
+	if err != nil {
+		log.V(1).Info("Skipping gateway tombstone cleanup (could not re-read status under the coordinator)", "error", err)
+		return
+	}
+	live = make(map[string]bool, len(status.Nodes))
+	sustainedDown = make(map[string]bool)
+	for _, n := range status.Nodes {
+		if n.IsUp {
+			live[n.ID] = true
+			continue
+		}
+		if !forwardOnlyEdge && n.LastSeenSecsAgo != nil && time.Duration(*n.LastSeenSecsAgo)*time.Second >= peerUnreachableThreshold {
+			sustainedDown[n.ID] = true
+		}
+	}
+	stale = staleGatewayRoles(
+		layout.Roles,
+		localGatewayZone(cluster),
+		string(cluster.UID),
+		live,
+		claimed,
+		sustainedDown,
+		edgeDesiredReplicas,
+	)
+	if len(stale) == 0 {
+		if len(cluster.Status.PendingGatewayTombstones) == 0 {
+			meta.RemoveStatusCondition(&cluster.Status.Conditions, garagev1beta1.ConditionGatewayTombstones)
+			return
+		}
+		// A previous Apply is still converging. History is a read; do not drop
+		// the durable pending targets until the new version has settled.
+		if err := requireSettledLayoutHistory(ctx, layoutClient); err != nil {
+			log.V(1).Info("Waiting for settled layout history before clearing gateway tombstones", "reason", err.Error())
+			return
+		}
+		cluster.Status.PendingGatewayTombstones = nil
+		meta.RemoveStatusCondition(&cluster.Status.Conditions, garagev1beta1.ConditionGatewayTombstones)
+		return
+	}
+	sort.Strings(stale)
 
 	changes := make([]garage.NodeRoleChange, 0, len(stale))
 	for _, id := range stale {

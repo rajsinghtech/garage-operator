@@ -59,7 +59,7 @@ var layoutWriteCallAllowList = map[string]string{
 	"internal/controller/garagecluster_controller.go:handleSkipDeadNodes->ClusterLayoutSkipDeadNodes":                    "skip-dead-nodes is consumed with a LayoutWriteBlocked event before this runs",
 	"internal/controller/garagecluster_factor_migration.go:fmRebuildLayout->UpdateClusterLayout":                         "Reconcile does not advance a factor migration on a Follower",
 	"internal/controller/garagecluster_gateway.go:reconcileGatewayTombstones->UpdateClusterLayout":                       "autoApply is treated as off; tombstones are only recorded",
-	"internal/controller/garagenode_controller.go:reconcileNode->UpdateClusterLayout":                                    "returns AwaitingLayoutWriter/NodesWithoutRole",
+	"internal/controller/garagenode_controller.go:reconcileNodeWithLayoutLock->UpdateClusterLayout":                      "returns AwaitingLayoutWriter/NodesWithoutRole",
 	"internal/controller/garagenode_controller.go:finalize->UpdateClusterLayout":                                         "returns AwaitingLayoutWriter/PendingRoleRemoval; finalizer held",
 	"internal/controller/garagenode_controller.go:removeStaleNodeRole->UpdateClusterLayout":                              "returns AwaitingLayoutWriter/PendingRoleRemoval",
 	"internal/controller/garagenode_controller.go:removeNodeFromExternalLayout->UpdateClusterLayout":                     "orphaned-finalize path: runs only after the parent cluster is gone, which a Follower cannot be before the writer removed its roles",

@@ -72,35 +72,16 @@ func (r *GarageClusterReconciler) ensureNodeLocalPoolActivation(
 		return fmt.Errorf("invalid node-local-pool recovery annotation key %q: %s", recoveryAnnotationKey, strings.Join(errs, "; "))
 	}
 
-	// Share the canonical Garage-layout mutex with drain publication. This
-	// closes the interval after the final status read but before the Node CAS: a
-	// drain writer cannot persist its target inventory while a new HostPath
-	// process is being authorized, and vice versa.
+	// The coordinator is taken only when a Node mutation is required, so a
+	// healthy already-activated pool member does not contend with layout writers.
+	// When a mutation is required, the lock still closes the interval before the
+	// Node CAS so a drain writer cannot persist its target inventory at the
+	// same time.
 	layoutOwner, err := resolveGarageLayoutOwner(ctx, r.nodeLocalPoolReader(), cluster)
 	if err != nil {
 		return fmt.Errorf("resolving canonical Garage layout owner before node-local-pool activation: %w", err)
 	}
 	coordinator := r.layoutMutationCoordinator()
-	release, lockErr := acquireLayoutMutationDuringStorageRolloutPrepare(coordinator, layoutOwner)
-	if lockErr != nil {
-		// A replacement DaemonSet Pod is born behind a scheduling gate. During
-		// its exact persisted rollout, ordinary pool reconciliation must still
-		// be able to prove that the Node's existing activation token and HostPath
-		// claim already match the desired workload; otherwise it returns before
-		// releaseNodeLocalPoolPodSchedulingGates and deadlocks its own replacement.
-		// This path is read-only: any required Node mutation remains blocked by
-		// the rollout exclusion below. Requiring this source's confirmed marker
-		// prevents a different GarageCluster sharing the layout from bypassing it.
-		owned, confirmed := coordinator.NodeLocalPoolRolloutSourceActive(
-			layoutOwnerKey(layoutOwner), cluster.UID,
-		)
-		rollout, rolloutErr := nodeLocalPoolRolloutRecordForCluster(cluster)
-		if !owned || !confirmed || rolloutErr != nil || rollout == nil {
-			return fmt.Errorf("serializing node-local-pool activation with Garage layout mutations: %w", lockErr)
-		}
-	} else {
-		defer release()
-	}
 
 	// Re-read both the owning spec and the Node at the last possible moment.
 	// The following Update uses this Node's resourceVersion as the serialization
@@ -248,11 +229,45 @@ func (r *GarageClusterReconciler) ensureNodeLocalPoolActivation(
 		*node = *freshNode
 		return nil
 	}
+	release, lockErr := acquireLayoutMutationDuringStorageRolloutPrepare(coordinator, layoutOwner)
 	if lockErr != nil {
+		// A replacement DaemonSet Pod is born behind a scheduling gate. Ordinary
+		// pool reconciliation may prove an already-matching token without the
+		// lock; a mutation here would deadlock that replacement.
+		owned, confirmed := coordinator.NodeLocalPoolRolloutSourceActive(
+			layoutOwnerKey(layoutOwner), cluster.UID,
+		)
+		rollout, rolloutErr := nodeLocalPoolRolloutRecordForCluster(cluster)
+		if !owned || !confirmed || rolloutErr != nil || rollout == nil {
+			return fmt.Errorf("serializing node-local-pool activation with Garage layout mutations: %w", lockErr)
+		}
 		return fmt.Errorf(
 			"node-local-pool activation requires a Node mutation while its exact managed Pod handoff is active: %w",
 			lockErr,
 		)
+	}
+	defer release()
+	if err := r.nodeLocalPoolReader().Get(ctx, types.NamespacedName{Name: node.Name}, freshNode); err != nil {
+		return fmt.Errorf("re-reading Kubernetes Node %q under the layout coordinator before node-local-pool activation: %w", node.Name, err)
+	}
+	changed = freshNode.Labels[labelKey] != labelValue || freshNode.Annotations[claimKey] != claimValue
+	if recoveryNodeID != "" && freshNode.Annotations[recoveryAnnotationKey] != recoveryNodeID {
+		changed = true
+	}
+	if !changed {
+		*node = *freshNode
+		return nil
+	}
+	if freshNode.Labels == nil {
+		freshNode.Labels = make(map[string]string)
+	}
+	if freshNode.Annotations == nil {
+		freshNode.Annotations = make(map[string]string)
+	}
+	freshNode.Labels[labelKey] = labelValue
+	freshNode.Annotations[claimKey] = claimValue
+	if recoveryNodeID != "" {
+		freshNode.Annotations[recoveryAnnotationKey] = recoveryNodeID
 	}
 	if recoveryNodeID == "" {
 		if err := r.requireNodeLocalPoolActivationHeadroom(

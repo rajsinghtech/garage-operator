@@ -134,7 +134,7 @@ func TestAddRemoteNodesToLayoutRefusesReplicationFactorMismatch(t *testing.T) {
 		ID: strings.Repeat("b", 63) + "0", IsUp: true,
 		Role: &garage.NodeAssignedRole{Zone: "remote", Capacity: &remoteCapacity, Tags: []string{"cluster-uid:uid-b"}},
 	}}}
-	err := r.addRemoteNodesToLayoutLocked(context.Background(), cluster,
+	err := r.addRemoteNodesToLayout(context.Background(), cluster,
 		garage.NewClient(local.URL, "t"), garage.NewClient(remote.URL, "t"),
 		remoteStatus, &garage.ClusterStatus{}, garagev1beta2.RemoteClusterConfig{Name: "site-b", Zone: "remote"})
 	if err == nil || !strings.Contains(err.Error(), "replication factor 2 but this site uses 3") {

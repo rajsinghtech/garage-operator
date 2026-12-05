@@ -45,6 +45,12 @@ import (
 // takes every existing pending branch instead of becoming a failure.
 var errLayoutMutationPending = garage.ErrLayoutPending
 
+// errLayoutMutationBusy narrows errLayoutMutationPending to plain coordinator
+// contention: another reconciler in this process holds the layout right now.
+// Healthy no-op passes must not take the coordinator, so this should only
+// surface when two writers both have layout work at the same time.
+var errLayoutMutationBusy = stderrors.New("another reconciler is changing Garage layout")
+
 // LayoutMutationCoordinator serializes every layout writer in one active
 // controller-manager process by the GarageCluster whose layout it mutates.
 // The Helm chart enables controller-runtime leader election by default, so a
@@ -877,7 +883,10 @@ func acquireLayoutMutationUnconditionally(
 ) (func(), error) {
 	release, ok := coordinator.TryAcquire(key)
 	if !ok {
-		return nil, fmt.Errorf("%w: another reconciler is changing Garage layout %s/%s", errLayoutMutationPending, key.Namespace, key.Name)
+		// Message stays greppable and still matches errLayoutMutationPending so
+		// every existing pending branch remains a wait. The inner sentinel lets
+		// callers distinguish this from a drain, rollout, or staging exclusion.
+		return nil, fmt.Errorf("%w: %w %s/%s", errLayoutMutationPending, errLayoutMutationBusy, key.Namespace, key.Name)
 	}
 	return release, nil
 }
