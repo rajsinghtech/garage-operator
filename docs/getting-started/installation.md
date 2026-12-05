@@ -25,7 +25,7 @@ In production, pin a chart version:
 ```bash
 helm install garage-operator \
   oci://ghcr.io/rajsinghtech/charts/garage-operator \
-  --version 0.9.8 \
+  --version 0.9.9 \
   --namespace garage-operator-system \
   --create-namespace
 ```
@@ -140,7 +140,7 @@ attaches provenance attestations. Release images also have an SPDX SBOM. Verify
 an image before you put its digest in `image.digest` or `GarageCluster.spec.image`:
 
 ```bash
-IMAGE=ghcr.io/rajsinghtech/garage-operator:v0.9.8
+IMAGE=ghcr.io/rajsinghtech/garage-operator:v0.9.9
 
 cosign verify "$IMAGE" \
   --certificate-identity-regexp '^https://github.com/rajsinghtech/garage-operator/\.github/workflows/docker\.yml@refs/' \
@@ -156,10 +156,10 @@ against the Helm publishing workflow's identity:
 
 ```bash
 CHART=oci://ghcr.io/rajsinghtech/charts/garage-operator
-helm show chart "$CHART" --version 0.9.8
+helm show chart "$CHART" --version 0.9.9
 
 # Resolve the OCI manifest descriptor with an OCI client such as ORAS.
-oras manifest fetch --descriptor "$CHART:0.9.8"
+oras manifest fetch --descriptor "$CHART:0.9.9"
 # Set CHART_DIGEST to the sha256 digest in that descriptor.
 CHART_DIGEST=ghcr.io/rajsinghtech/charts/garage-operator@sha256:<digest>
 cosign verify "$CHART_DIGEST" \
@@ -172,12 +172,12 @@ The `install.yaml` attached to each GitHub release has a provenance
 attestation too. Download it and verify it against the repository:
 
 ```bash
-gh release download v0.9.8 --repo rajsinghtech/garage-operator \
+gh release download v0.9.9 --repo rajsinghtech/garage-operator \
   --pattern install.yaml
 gh attestation verify install.yaml --repo rajsinghtech/garage-operator
 ```
 
-Replace `v0.9.8` with the release you're installing. In production, pin the
+Replace `v0.9.9` with the release you're installing. In production, pin the
 digests you verified, because a tag can be moved.
 
 ## Uninstall
