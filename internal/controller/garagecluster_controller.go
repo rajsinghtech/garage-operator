@@ -7519,8 +7519,7 @@ func (r *GarageClusterReconciler) federatedImportNeedsWrite(
 		return false, err
 	}
 	if layout.Version == 0 {
-		var peers []federatedRemoteLayout
-		peers = withFreshRemoteLayout(federatedPeerLayouts(ctx, r.Client, cluster), remote, remoteLayout)
+		peers := withFreshRemoteLayout(federatedPeerLayouts(ctx, r.Client, cluster), remote, remoteLayout)
 		if committed, ok := highestFederatedRemoteLayout(peers); ok &&
 			federatedJoinMustAwaitSharedLayout(layout, committed.layout) {
 			log.Info("Waiting to receive the federation's committed layout before importing remote roles",

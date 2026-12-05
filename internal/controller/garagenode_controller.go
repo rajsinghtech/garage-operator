@@ -3244,9 +3244,10 @@ func (r *GarageNodeReconciler) reconcileNodeWithLayoutLock(
 		existingRole, zone, capacity, desiredTags, string(cluster.UID), layoutWritesBlocked(ctx),
 	)
 	if needsUpdate {
-		if updateReason == "node not in layout" {
+		switch updateReason {
+		case "node not in layout":
 			log.Info("Node not in layout, will add", "nodeID", nodeID)
-		} else if updateReason == "tags changed" {
+		case "tags changed":
 			log.Info("Tag drift detected on node",
 				"nodeID", nodeID,
 				"existingTags", existingRole.Tags,
