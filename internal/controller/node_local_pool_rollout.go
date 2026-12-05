@@ -1119,6 +1119,21 @@ func nodeLocalPoolRolloutCandidateMatches(
 		record.KubernetesNodeName == node.Spec.KubernetesNodeName && record.GarageNodeUID == string(node.UID)
 }
 
+// garageNodeDefersLayoutDuringRolloutHandoff reports whether this GarageNode
+// must skip layout mutation because another exact Pod handoff owns the
+// coordinator. The recorded rollout candidate itself must not defer: the
+// parent waits for its fresh Connected and InLayout identity before
+// releasing the exclusion, and returning early deadlocks that wait (#536).
+func garageNodeDefersLayoutDuringRolloutHandoff(node *garagev1beta1.GarageNode, cluster *garagev1beta2.GarageCluster) bool {
+	if node == nil || node.Spec.External != nil || cluster == nil {
+		return false
+	}
+	if !nodeLocalPoolRolloutConditionActive(cluster) {
+		return false
+	}
+	return !nodeLocalPoolRolloutCandidateMatches(cluster, node)
+}
+
 func (r *GarageClusterReconciler) ensureNodeLocalPoolRolloutExclusion(
 	ctx context.Context,
 	cluster *garagev1beta2.GarageCluster,

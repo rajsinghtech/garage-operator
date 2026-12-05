@@ -861,7 +861,13 @@ func (r *GarageNodeReconciler) reconcileGarageNode(ctx context.Context, req ctrl
 	// global staging area (upstream src/rpc/layout/history.rs:273-292, v2.6.0),
 	// so two writers still have to serialize when they both have work. A
 	// second read under the lock prevents a stale plan from being applied.
-	if node.Spec.External == nil && storageRolloutHandoffActive {
+	// Non-actors must not take the layout coordinator during an exact Pod
+	// handoff. The recorded rollout candidate itself must keep reconciling:
+	// the parent waits for its fresh Connected and InLayout identity before
+	// releasing the exclusion. Returning here for the actor deadlocks that
+	// wait (#536; e2e "prepare and complete deletion after replacement").
+	if node.Spec.External == nil && storageRolloutHandoffActive &&
+		!nodeLocalPoolRolloutCandidateMatches(cluster, node) {
 		// A second managed pod may have been restarted manually while the
 		// recorded candidate owns the rollout. It may refresh read-only
 		// connectivity and exact pod-UID evidence, but it cannot stage layout
@@ -883,7 +889,7 @@ func (r *GarageNodeReconciler) reconcileGarageNode(ctx context.Context, req ctrl
 			return runLayoutMutationIgnoringNodeLocalPoolRollout(
 				ctx, r.layoutMutationCoordinator(), layoutOwner, garageClient, mutate,
 			)
-		case node.Spec.External == nil && storageRolloutTransitionActive:
+		case node.Spec.External == nil && storageRolloutTransitionActive && !storageRolloutHandoffActive:
 			// Before an exact Pod UID is selected, managed GarageNodes still own the
 			// joins and capacity/zone updates required to make their desired generation
 			// rollout-ready. Keep these mutations serialized and history-gated while

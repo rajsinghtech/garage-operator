@@ -330,6 +330,40 @@ func TestGarageNodeWriteContentionDoesNotUseFailedReady(t *testing.T) {
 	}
 }
 
+func TestGarageNodeRolloutActorDoesNotDeferOwnHandoff(t *testing.T) {
+	const nodeUID = "324db29b-9b68-4147-834d-445ba899e8db"
+	actor := &garagev1beta1.GarageNode{
+		ObjectMeta: metav1.ObjectMeta{Name: "garage-node-net", Namespace: "garage", UID: types.UID(nodeUID), Generation: 5},
+		Status:     garagev1beta1.GarageNodeStatus{ObservedGeneration: 4, Connected: true, InLayout: true},
+	}
+	bystander := actor.DeepCopy()
+	bystander.Name = "garage-node-1"
+	bystander.UID = "11111111-1111-1111-1111-111111111111"
+	cluster := &garagev1beta2.GarageCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "garage", Namespace: "garage"},
+		Status: garagev1beta2.GarageClusterStatus{
+			StorageRollout: &garagev1beta2.StorageRolloutStatus{
+				GarageNodeName:     "garage-node-net",
+				GarageNodeUID:      nodeUID,
+				GarageNodeID:       "76786dd44a2a19896c964509d26f324f9841adeced58288e23c3f2a9e99724e0",
+				WorkloadUID:        "3e288777-7a43-4809-af1e-55e7053090d0",
+				PreviousPodUID:     "4875b0b5-b8df-4802-a344-03838c233b74",
+				DesiredPodSpecHash: "470069d8aefdd3ca",
+				DesiredConfigHash:  "e7984851ddaafa9a",
+			},
+		},
+	}
+	if !nodeLocalPoolRolloutConditionActive(cluster) {
+		t.Fatal("test setup: storage rollout must be an active handoff")
+	}
+	if garageNodeDefersLayoutDuringRolloutHandoff(actor, cluster) {
+		t.Fatal("rollout actor must keep reconciling so the parent can observe a fresh Connected and InLayout identity")
+	}
+	if !garageNodeDefersLayoutDuringRolloutHandoff(bystander, cluster) {
+		t.Fatal("a bystander GarageNode must defer layout writes during another node's handoff")
+	}
+}
+
 func writeJSON(w http.ResponseWriter, v any) error {
 	w.Header().Set("Content-Type", "application/json")
 	return json.NewEncoder(w).Encode(v)
