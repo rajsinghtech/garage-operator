@@ -65,7 +65,7 @@ func remoteStatusFor(up, absent bool) *garage.ClusterStatus {
 }
 
 func (e *reclaimEnv) importOnce(ctx context.Context, gc *garage.Client, status *garage.ClusterStatus) error {
-	return e.r.addRemoteNodesToLayoutLocked(ctx, e.cluster, gc, nil, status, status, e.remote)
+	return e.r.addRemoteNodesToLayout(ctx, e.cluster, gc, nil, status, status, e.remote)
 }
 
 // stageImportThenFailApply reproduces the first half of #468: the import stages

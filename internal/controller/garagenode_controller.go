@@ -853,27 +853,21 @@ func (r *GarageNodeReconciler) reconcileGarageNode(ctx context.Context, req ctrl
 	// GarageCluster CR has been deleted before we get a chance to clean up.
 	captureAdminEndpoint(node, cluster, r.ClusterDomain)
 
-	// Reconcile the node layout
-	mutate := func() error { return r.reconcileNode(ctx, node, cluster, garageClient, layoutOwner) }
-	var layoutErr error
-	switch {
-	case storageDrainActorActive:
-		layoutErr = runLayoutMutationIgnoringStorageDrain(
-			ctx, r.layoutMutationCoordinator(), layoutOwner, storageDrainActor, garageClient, mutate,
-		)
-	case nodeLocalPoolRolloutCandidateMatches(cluster, node):
-		layoutErr = runLayoutMutationIgnoringNodeLocalPoolRollout(
-			ctx, r.layoutMutationCoordinator(), layoutOwner, garageClient, mutate,
-		)
-	case node.Spec.External == nil && storageRolloutTransitionActive && !storageRolloutHandoffActive:
-		// Before an exact Pod UID is selected, managed GarageNodes still own the
-		// joins and capacity/zone updates required to make their desired generation
-		// rollout-ready. Keep these mutations serialized and history-gated while
-		// the broader transition boundary freezes every unrelated writer.
-		layoutErr = runLayoutMutationDuringStorageRolloutPrepare(
-			ctx, r.layoutMutationCoordinator(), layoutOwner, garageClient, mutate,
-		)
-	case node.Spec.External == nil && storageRolloutHandoffActive:
+	// Plan layout work from a read first and take the coordinator only when
+	// there is something to stage or apply. Healthy no-op passes must not
+	// contend with federation import or gateway tombstone cleanup.
+	//
+	// Garage applies only at current.version+1 and then clears the single
+	// global staging area (upstream src/rpc/layout/history.rs:273-292, v2.6.0),
+	// so two writers still have to serialize when they both have work. A
+	// second read under the lock prevents a stale plan from being applied.
+	// Non-actors must not take the layout coordinator during an exact Pod
+	// handoff. The recorded rollout candidate itself must keep reconciling:
+	// the parent waits for its fresh Connected and InLayout identity before
+	// releasing the exclusion. Returning here for the actor deadlocks that
+	// wait (#536; e2e "prepare and complete deletion after replacement").
+	if node.Spec.External == nil && storageRolloutHandoffActive &&
+		!nodeLocalPoolRolloutCandidateMatches(cluster, node) {
 		// A second managed pod may have been restarted manually while the
 		// recorded candidate owns the rollout. It may refresh read-only
 		// connectivity and exact pod-UID evidence, but it cannot stage layout
@@ -884,10 +878,44 @@ func (r *GarageNodeReconciler) reconcileGarageNode(ctx context.Context, req ctrl
 				fmt.Errorf("waiting for storage rollout actor %+v before reconciling this GarageNode generation", cluster.Status.StorageRollout))
 		}
 		return r.updateStatusFromGarage(ctx, node, cluster, garageClient)
-	default:
-		layoutErr = runLayoutMutation(ctx, r.layoutMutationCoordinator(), layoutOwner, garageClient, mutate)
 	}
+	runLocked := func(mutate func() error) error {
+		switch {
+		case storageDrainActorActive:
+			return runLayoutMutationIgnoringStorageDrain(
+				ctx, r.layoutMutationCoordinator(), layoutOwner, storageDrainActor, garageClient, mutate,
+			)
+		case nodeLocalPoolRolloutCandidateMatches(cluster, node):
+			return runLayoutMutationIgnoringNodeLocalPoolRollout(
+				ctx, r.layoutMutationCoordinator(), layoutOwner, garageClient, mutate,
+			)
+		case node.Spec.External == nil && storageRolloutTransitionActive && !storageRolloutHandoffActive:
+			// Before an exact Pod UID is selected, managed GarageNodes still own the
+			// joins and capacity/zone updates required to make their desired generation
+			// rollout-ready. Keep these mutations serialized and history-gated while
+			// the broader transition boundary freezes every unrelated writer.
+			return runLayoutMutationDuringStorageRolloutPrepare(
+				ctx, r.layoutMutationCoordinator(), layoutOwner, garageClient, mutate,
+			)
+		default:
+			return runLayoutMutation(ctx, r.layoutMutationCoordinator(), layoutOwner, garageClient, mutate)
+		}
+	}
+	layoutErr := r.reconcileNodeWithLayoutLock(ctx, node, cluster, garageClient, layoutOwner, runLocked)
 	if layoutErr != nil {
+		if stderrors.Is(layoutErr, errLayoutMutationBusy) {
+			// Another writer holds the coordinator. Refresh observed status so
+			// Ready does not flap to ReconcileFailed, then retry shortly.
+			log.V(1).Info("Waiting to apply GarageNode layout behind another layout writer", "reason", layoutErr.Error())
+			result, statusErr := r.updateStatusFromGarage(ctx, node, cluster, garageClient)
+			if statusErr != nil {
+				return result, statusErr
+			}
+			if result.RequeueAfter == 0 || result.RequeueAfter > RequeueAfterPending {
+				result.RequeueAfter = RequeueAfterPending
+			}
+			return result, nil
+		}
 		if stderrors.Is(layoutErr, errLayoutMutationPending) {
 			_, statusErr := r.updateStatus(ctx, node, PhasePending, layoutErr)
 			if statusErr != nil {
@@ -2916,9 +2944,27 @@ func (r *GarageNodeReconciler) reconcileNode(
 	garageClient *garage.Client,
 	layoutOwner *garagev1beta2.GarageCluster,
 ) error {
+	// Tests and already-exclusive callers write inline. Production Reconcile
+	// passes a runner that acquires the coordinator only for the write.
+	return r.reconcileNodeWithLayoutLock(ctx, node, cluster, garageClient, layoutOwner, func(mutate func() error) error {
+		return mutate()
+	})
+}
+
+func (r *GarageNodeReconciler) reconcileNodeWithLayoutLock(
+	ctx context.Context,
+	node *garagev1beta1.GarageNode,
+	cluster *garagev1beta2.GarageCluster,
+	garageClient *garage.Client,
+	layoutOwner *garagev1beta2.GarageCluster,
+	lockAndMutate func(func() error) error,
+) error {
 	log := logf.FromContext(ctx)
 	if layoutOwner == nil {
 		return fmt.Errorf("canonical Garage layout owner is required")
+	}
+	if lockAndMutate == nil {
+		lockAndMutate = func(mutate func() error) error { return mutate() }
 	}
 
 	// Discover or use the provided node ID. If a previously reconciled node is
@@ -3160,8 +3206,14 @@ func (r *GarageNodeReconciler) reconcileNode(
 		desiredStoresBlocks := capacity != nil && *capacity > 0
 		if previousStoresBlocks || desiredStoresBlocks {
 			if nodeLocalIdentityReplacementRequested(cluster, node, previousNodeID) {
-				return r.swapNodeLocalIdentity(ctx, node, cluster, layoutOwner, garageClient,
-					layout, managedIdentity, previousNodeID, nodeID, desiredRole)
+				return lockAndMutate(func() error {
+					fresh, err := garageClient.GetClusterLayout(ctx)
+					if err != nil {
+						return fmt.Errorf("re-reading Garage layout before node-local identity replacement: %w", err)
+					}
+					return r.swapNodeLocalIdentity(ctx, node, cluster, layoutOwner, garageClient,
+						fresh, managedIdentity, previousNodeID, nodeID, desiredRole)
+				})
 			}
 			// A replacement process is already running, but status.nodeId is the
 			// durable owner of the unavailable source. Applying a role for the new
@@ -3192,55 +3244,16 @@ func (r *GarageNodeReconciler) reconcileNode(
 			)
 		}
 	}
-	gatewayReplacement := identityChanged && node.Spec.Gateway
-	if gatewayReplacement {
-		if err := r.ensureCapacitylessGarageNodeRetirementIntent(
-			ctx, node, layoutOwner, []string{previousNodeID},
-		); err != nil {
-			return err
-		}
-		if err := requireStorageDrainAuthorizedTargets(
-			layoutOwner, storageDrainActorForNode(node), []string{previousNodeID}, nil,
-		); err != nil {
-			return err
-		}
-	}
-
-	// Check if update is needed
-	needsUpdate := false
-	var updateReason string
-	if existingRole == nil {
-		needsUpdate = true
-		updateReason = "node not in layout"
-		log.Info("Node not in layout, will add", "nodeID", nodeID)
-	} else {
-		if existingRole.Zone != zone {
-			needsUpdate = true
-			updateReason = "zone changed"
-		}
-		if (existingRole.Capacity == nil) != (capacity == nil) {
-			needsUpdate = true
-			updateReason = "capacity changed"
-		} else if capacity != nil && existingRole.Capacity != nil && *existingRole.Capacity != *capacity {
-			needsUpdate = true
-			updateReason = "capacity changed"
-		}
-		// Check for tag drift
-		tagsDrifted := !tagSetEqual(existingRole.Tags, desiredTags) &&
-			!legacyRoleOnlyMissingClusterUID(existingRole.Tags, desiredTags, string(cluster.UID))
-		if layoutWritesBlocked(ctx) {
-			// The writer stamps its own site identity on roles it declares; tier still counts, and
-			// rpc-address counts only when this node declares one.
-			isRPCAddress := func(tag string) bool { return strings.HasPrefix(tag, nodeRPCAddressTagPrefix) }
-			existingTags := withoutSiteIdentityTags(existingRole.Tags)
-			if !slices.ContainsFunc(desiredTags, isRPCAddress) {
-				existingTags = slices.DeleteFunc(existingTags, isRPCAddress)
-			}
-			tagsDrifted = !tagSetEqual(existingTags, withoutSiteIdentityTags(desiredTags))
-		}
-		if tagsDrifted {
-			needsUpdate = true
-			updateReason = "tags changed"
+	// Check if update is needed. This first pass is a read; the coordinator is
+	// taken only if a stage or apply is required.
+	needsUpdate, updateReason := garageNodeCommittedRoleNeedsUpdate(
+		existingRole, zone, capacity, desiredTags, string(cluster.UID), layoutWritesBlocked(ctx),
+	)
+	if needsUpdate {
+		switch updateReason {
+		case "node not in layout":
+			log.Info("Node not in layout, will add", "nodeID", nodeID)
+		case "tags changed":
 			log.Info("Tag drift detected on node",
 				"nodeID", nodeID,
 				"existingTags", existingRole.Tags,
@@ -3276,111 +3289,220 @@ func (r *GarageNodeReconciler) reconcileNode(
 			"GarageNode %s (%s) layout role differs from its spec (%s); the layout writer site must update it",
 			node.Name, shortID(nodeID), updateReason)
 	}
-	if needsUpdate {
-		if storageDrainActorMatches(layoutOwner.Status.StorageDrain, storageDrainActorForNode(node)) && !gatewayReplacement {
+	if !needsUpdate && !identityChanged {
+		node.Status.NodeID = nodeID
+		return nil
+	}
+
+	// Re-read the committed layout under the coordinator before any stage or
+	// apply. Garage's staging area is a single LWW map and Apply requires
+	// version == current+1, then clears staging (upstream
+	// src/rpc/layout/history.rs:273-292 and src/api/admin/layout.rs:173-238,
+	// v2.6.0). A stale peek must not write.
+	return lockAndMutate(func() error {
+		fresh, err := garageClient.GetClusterLayout(ctx)
+		if err != nil {
+			return fmt.Errorf("re-reading Garage layout under the layout coordinator: %w", err)
+		}
+		layout = fresh
+		existingRole = nil
+		previousRole = nil
+		for i := range layout.Roles {
+			role := &layout.Roles[i]
+			if canonicalGarageNodeID(role.ID) == nodeID {
+				existingRole = role
+			}
+			if identityChanged && canonicalGarageNodeID(role.ID) == previousNodeID {
+				previousRole = role
+			}
+		}
+		if existingRole != nil {
+			existingStoresBlocks := existingRole.Capacity != nil && *existingRole.Capacity > 0
+			desiredStoresBlocks := capacity != nil && *capacity > 0
+			if existingStoresBlocks != desiredStoresBlocks {
+				return fmt.Errorf(
+					"refusing to convert GarageNode %s identity %s between storage and gateway roles in place; delete and drain the old identity, then create a distinct node in the other tier",
+					node.Name, shortID(nodeID),
+				)
+			}
+		}
+		gatewayReplacement := identityChanged && node.Spec.Gateway
+		needsUpdate, updateReason := garageNodeCommittedRoleNeedsUpdate(
+			existingRole, zone, capacity, desiredTags, string(cluster.UID), layoutWritesBlocked(ctx),
+		)
+		if needsUpdate && existingRole == nil &&
+			node.Annotations[garagev1beta1.AnnotationDrain] == annotationTrue {
 			return fmt.Errorf(
-				"%w: the active storage-drain actor may only remove its recorded target; wait for status.storageDrain to clear before adding or updating this GarageNode role",
-				errLayoutMutationPending,
+				"%w: GarageNode %s (%s) has %s=%q and holds no committed Garage layout role; refusing to assign one while it is draining",
+				errLayoutMutationPending, node.Name, shortID(nodeID), garagev1beta1.AnnotationDrain, annotationTrue,
 			)
 		}
-		log.Info("Updating node in layout", "nodeID", nodeID, "zone", zone, "reason", updateReason)
-		if managedIdentity != nil {
-			if err := r.revalidateManagedPodIdentity(ctx, node, cluster, managedIdentity); err != nil {
-				return fmt.Errorf("%w: revalidating the exact managed Pod before layout mutation: %v", errLayoutMutationPending, err)
+		if needsUpdate && layoutWritesBlocked(ctx) {
+			if existingRole == nil {
+				return newAwaitingLayoutWriterError(garagev1beta1.ReasonNodesWithoutRole,
+					"GarageNode %s (%s) holds no layout role; the layout writer site must assign it (declare it as an external GarageNode there)",
+					node.Name, shortID(nodeID))
 			}
-		} else if usingObservedNodeID {
-			if err := r.validateManagedObservedIdentityFallback(ctx, node, cluster); err != nil {
-				return fmt.Errorf("%w: revalidating observed managed identity before layout mutation: %v", errLayoutMutationPending, err)
-			}
+			return newAwaitingLayoutWriterError(garagev1beta1.ReasonNodesWithoutRole,
+				"GarageNode %s (%s) layout role differs from its spec (%s); the layout writer site must update it",
+				node.Name, shortID(nodeID), updateReason)
 		}
-
-		if len(layout.StagedRoleChanges) > 0 {
-			alreadyStaged := false
-			for _, staged := range layout.StagedRoleChanges {
-				if staged.ID == nodeID {
-					alreadyStaged = true
-					break
-				}
-			}
-			if alreadyStaged {
-				log.Info("Node already has staged changes, adding to existing staged layout")
-			} else {
-				log.Info("Adding to existing staged layout changes", "existingStagedCount", len(layout.StagedRoleChanges))
-			}
+		if !needsUpdate && !identityChanged {
+			node.Status.NodeID = nodeID
+			return nil
 		}
-
-		// A federated site still at layout version 0 joins the remote site's
-		// committed layout instead of committing a conflicting version 1.
-		if err := awaitFederatedSharedLayout(ctx, r.Client, cluster, layout); err != nil {
-			return err
-		}
-
-		updatesToStage := []garage.NodeRoleChange{desiredRole}
-		var intended []garage.NodeRoleChange
 		if gatewayReplacement {
-			// Commit the replacement assignment and old capacity-less role removal
-			// as one Garage layout version. This avoids an intermediate current
-			// layout that contains both identities and could be permanently held by
-			// the already-dead predecessor.
-			if previousRole != nil {
-				updatesToStage = append(updatesToStage, garage.NodeRoleChange{ID: previousNodeID, Remove: true})
+			if err := r.ensureCapacitylessGarageNodeRetirementIntent(
+				ctx, node, layoutOwner, []string{previousNodeID},
+			); err != nil {
+				return err
 			}
-			intended = append([]garage.NodeRoleChange(nil), updatesToStage...)
-		} else {
-			intended, err = r.garageNodeStagingIntent(ctx, cluster, layout, desiredRole, garageClient)
-			if err != nil {
+			if err := requireStorageDrainAuthorizedTargets(
+				layoutOwner, storageDrainActorForNode(node), []string{previousNodeID}, nil,
+			); err != nil {
 				return err
 			}
 		}
-		_, err = stageAndApplyExclusiveLayout(ctx, garageClient, layout, intended, nil, func() error {
-			if err := garageClient.UpdateClusterLayout(ctx, updatesToStage); err != nil {
-				return fmt.Errorf("failed to update layout: %w", err)
+		if needsUpdate {
+			if storageDrainActorMatches(layoutOwner.Status.StorageDrain, storageDrainActorForNode(node)) && !gatewayReplacement {
+				return fmt.Errorf(
+					"%w: the active storage-drain actor may only remove its recorded target; wait for status.storageDrain to clear before adding or updating this GarageNode role",
+					errLayoutMutationPending,
+				)
 			}
-			return nil
-		})
-		if err != nil {
+			log.Info("Updating node in layout", "nodeID", nodeID, "zone", zone, "reason", updateReason)
+			if managedIdentity != nil {
+				if err := r.revalidateManagedPodIdentity(ctx, node, cluster, managedIdentity); err != nil {
+					return fmt.Errorf("%w: revalidating the exact managed Pod before layout mutation: %v", errLayoutMutationPending, err)
+				}
+			} else if usingObservedNodeID {
+				if err := r.validateManagedObservedIdentityFallback(ctx, node, cluster); err != nil {
+					return fmt.Errorf("%w: revalidating observed managed identity before layout mutation: %v", errLayoutMutationPending, err)
+				}
+			}
+
+			if len(layout.StagedRoleChanges) > 0 {
+				alreadyStaged := false
+				for _, staged := range layout.StagedRoleChanges {
+					if staged.ID == nodeID {
+						alreadyStaged = true
+						break
+					}
+				}
+				if alreadyStaged {
+					log.Info("Node already has staged changes, adding to existing staged layout")
+				} else {
+					log.Info("Adding to existing staged layout changes", "existingStagedCount", len(layout.StagedRoleChanges))
+				}
+			}
+
+			// A federated site still at layout version 0 joins the remote site's
+			// committed layout instead of committing a conflicting version 1.
+			if err := awaitFederatedSharedLayout(ctx, r.Client, cluster, layout); err != nil {
+				return err
+			}
+
+			updatesToStage := []garage.NodeRoleChange{desiredRole}
+			var intended []garage.NodeRoleChange
 			if gatewayReplacement {
-				return fmt.Errorf("%w: combined gateway identity replacement has a durable exact target but Garage Apply did not confirm: %v", errLayoutMutationPending, err)
+				// Commit the replacement assignment and old capacity-less role removal
+				// as one Garage layout version. This avoids an intermediate current
+				// layout that contains both identities and could be permanently held by
+				// the already-dead predecessor.
+				if previousRole != nil {
+					updatesToStage = append(updatesToStage, garage.NodeRoleChange{ID: previousNodeID, Remove: true})
+				}
+				intended = append([]garage.NodeRoleChange(nil), updatesToStage...)
+			} else {
+				intended, err = r.garageNodeStagingIntent(ctx, cluster, layout, desiredRole, garageClient)
+				if err != nil {
+					return err
+				}
 			}
-			if garage.IsReplicationConstraint(err) {
-				return fmt.Errorf("%w: Garage is waiting for enough staged storage roles to satisfy replication constraints", errLayoutMutationPending)
+			_, err = stageAndApplyExclusiveLayout(ctx, garageClient, layout, intended, nil, func() error {
+				if err := garageClient.UpdateClusterLayout(ctx, updatesToStage); err != nil {
+					return fmt.Errorf("failed to update layout: %w", err)
+				}
+				return nil
+			})
+			if err != nil {
+				if gatewayReplacement {
+					return fmt.Errorf("%w: combined gateway identity replacement has a durable exact target but Garage Apply did not confirm: %v", errLayoutMutationPending, err)
+				}
+				if garage.IsReplicationConstraint(err) {
+					return fmt.Errorf("%w: Garage is waiting for enough staged storage roles to satisfy replication constraints", errLayoutMutationPending)
+				}
+				return err
 			}
-			return err
+
+			log.Info("Applied layout update", "nodeID", nodeID, "zone", zone, "gatewayIdentityReplacement", gatewayReplacement)
+			// One successful Apply is the only topology mutation this critical
+			// section may perform. A later reconcile re-acquires the coordinator and
+			// proves the resulting layout history settled before handling identity
+			// cleanup or another node's drift.
+			return fmt.Errorf("%w: applied layout role for GarageNode %s", errLayoutMutationPending, node.Name)
 		}
 
-		log.Info("Applied layout update", "nodeID", nodeID, "zone", zone, "gatewayIdentityReplacement", gatewayReplacement)
-		// One successful Apply is the only topology mutation this critical
-		// section may perform. A later reconcile re-acquires the coordinator and
-		// proves the resulting layout history settled before handling identity
-		// cleanup or another node's drift.
-		return fmt.Errorf("%w: applied layout role for GarageNode %s", errLayoutMutationPending, node.Name)
+		// Capacity-less identities (gateways) can be replaced automatically: neither
+		// role stores blocks, so assigning the replacement above and then removing the
+		// stale role cannot bypass a data-migration proof. Positive-capacity identity
+		// changes returned through the explicit lost-source gate above.
+		if identityChanged {
+			if managedIdentity != nil {
+				if err := r.revalidateManagedPodIdentity(ctx, node, cluster, managedIdentity); err != nil {
+					return fmt.Errorf("%w: revalidating the exact managed Pod before stale gateway-role removal: %v", errLayoutMutationPending, err)
+				}
+			}
+			log.Info("Gateway identity changed; replacement assigned, removing stale layout role",
+				nodeValue, node.Name, "previousNodeID", previousNodeID, "newNodeID", nodeID)
+			if err := r.removeStaleNodeRole(ctx, node, garageClient, previousNodeID, layoutOwner); err != nil {
+				return fmt.Errorf("removing stale node role %s after assigning replacement identity: %w", previousNodeID, err)
+			}
+		}
+
+		node.Status.NodeID = nodeID
+		return nil
+	})
+}
+
+func garageNodeCommittedRoleNeedsUpdate(
+	existing *garage.LayoutRole,
+	zone string,
+	capacity *uint64,
+	desiredTags []string,
+	clusterUID string,
+	follower bool,
+) (bool, string) {
+	if existing == nil {
+		return true, "node not in layout"
 	}
-
-	// Capacity-less identities (gateways) can be replaced automatically: neither
-	// role stores blocks, so assigning the replacement above and then removing the
-	// stale role cannot bypass a data-migration proof. Positive-capacity identity
-	// changes returned through the explicit lost-source gate above.
-	if identityChanged {
-		if managedIdentity != nil {
-			if err := r.revalidateManagedPodIdentity(ctx, node, cluster, managedIdentity); err != nil {
-				return fmt.Errorf("%w: revalidating the exact managed Pod before stale gateway-role removal: %v", errLayoutMutationPending, err)
-			}
-		}
-		log.Info("Gateway identity changed; replacement assigned, removing stale layout role",
-			nodeValue, node.Name, "previousNodeID", previousNodeID, "newNodeID", nodeID)
-		if err := r.removeStaleNodeRole(ctx, node, garageClient, previousNodeID, layoutOwner); err != nil {
-			return fmt.Errorf("removing stale node role %s after assigning replacement identity: %w", previousNodeID, err)
-		}
-		// The new identity is committed before the parent transaction is cleared;
-		// this prevents a crash from forgetting which replacement completed the
-		// recorded stale-role removal.
+	if existing.Zone != zone {
+		return true, "zone changed"
 	}
-
-	node.Status.NodeID = nodeID
-	return nil
+	if (existing.Capacity == nil) != (capacity == nil) {
+		return true, "capacity changed"
+	}
+	if capacity != nil && existing.Capacity != nil && *existing.Capacity != *capacity {
+		return true, "capacity changed"
+	}
+	tagsDrifted := !tagSetEqual(existing.Tags, desiredTags) &&
+		!legacyRoleOnlyMissingClusterUID(existing.Tags, desiredTags, clusterUID)
+	if follower {
+		isRPCAddress := func(tag string) bool { return strings.HasPrefix(tag, nodeRPCAddressTagPrefix) }
+		existingTags := withoutSiteIdentityTags(existing.Tags)
+		if !slices.ContainsFunc(desiredTags, isRPCAddress) {
+			existingTags = slices.DeleteFunc(existingTags, isRPCAddress)
+		}
+		tagsDrifted = !tagSetEqual(existingTags, withoutSiteIdentityTags(desiredTags))
+	}
+	if tagsDrifted {
+		return true, "tags changed"
+	}
+	return false, ""
 }
 
 func (r *GarageNodeReconciler) validateGarageNodeIdentityOwner(
+
 	ctx context.Context,
 	node *garagev1beta1.GarageNode,
 	cluster *garagev1beta2.GarageCluster,

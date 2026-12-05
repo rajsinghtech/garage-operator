@@ -337,6 +337,10 @@ func (r *GarageClusterReconciler) reconcileGarageCluster(ctx context.Context, re
 	if cluster.Annotations != nil {
 		if _, requested := cluster.Annotations[garagev1beta1.AnnotationSkipDeadNodes]; requested {
 			if err := r.handleSkipDeadNodes(ctx, cluster); err != nil {
+				if stderrors.Is(err, errLayoutMutationBusy) {
+					log.V(1).Info("Waiting to skip dead nodes behind another layout writer", "reason", err.Error())
+					return ctrl.Result{RequeueAfter: RequeueAfterPending}, nil
+				}
 				return ctrl.Result{}, err
 			}
 			delete(cluster.Annotations, garagev1beta1.AnnotationSkipDeadNodes)
@@ -840,7 +844,11 @@ func (r *GarageClusterReconciler) reconcileGarageCluster(ctx context.Context, re
 	// so only the connect-nodes half runs here.
 	if clusterControllerOwnsBootstrap(cluster) && !storagePeerBootstrapAttempted {
 		if err := r.bootstrapCluster(ctx, cluster); err != nil {
-			log.Error(err, "Failed to bootstrap cluster (will retry)")
+			if stderrors.Is(err, errLayoutMutationBusy) {
+				log.V(1).Info("Waiting to assign layout roles behind another layout writer", "reason", err.Error())
+			} else {
+				log.Error(err, "Failed to bootstrap cluster (will retry)")
+			}
 			// Don't fail reconciliation, just log and continue
 		}
 	}
@@ -874,6 +882,9 @@ func (r *GarageClusterReconciler) reconcileGarageCluster(ctx context.Context, re
 	// Handle operational annotations — return error so controller-runtime requeues with backoff.
 	// The annotation is retained on failure so the next reconcile retries the operation.
 	if err := r.handleOperationalAnnotations(ctx, cluster); err != nil {
+		if stderrors.Is(err, errLayoutMutationBusy) {
+			return ctrl.Result{RequeueAfter: RequeueAfterPending}, nil
+		}
 		return ctrl.Result{}, err
 	}
 
@@ -5484,6 +5495,82 @@ func countTotalNodesAfterApply(layout *garage.ClusterLayout) int {
 	return total
 }
 
+// layoutAssignmentNeedsWrite reports whether assignNewNodesToLayout would stage
+// or apply anything. Bootstrap uses this to skip the coordinator on a healthy
+// already-assigned cluster.
+func layoutAssignmentNeedsWrite(ctx context.Context, layout *garage.ClusterLayout, nodes []bootstrapNodeInfo, cfg layoutConfig) (bool, error) {
+	if layout == nil {
+		return false, fmt.Errorf("failed to get cluster layout: no layout")
+	}
+	existingRoles := make(map[string]*garage.LayoutNodeRole)
+	for i := range layout.Roles {
+		existingRoles[layout.Roles[i].ID] = &layout.Roles[i]
+	}
+	stagedNodes := make(map[string]garage.NodeRoleChange)
+	for _, change := range layout.StagedRoleChanges {
+		if !change.Remove {
+			stagedNodes[change.ID] = change
+		}
+	}
+	effectiveCapacity := calculateEffectiveCapacity(cfg.capacity, cfg.capacityReservePercent)
+	const minCapacity uint64 = 1024
+	hasStorageNode := false
+	for _, n := range nodes {
+		if n.tier == tierStorage {
+			hasStorageNode = true
+			break
+		}
+	}
+	if hasStorageNode && effectiveCapacity < minCapacity {
+		return false, fmt.Errorf("effective capacity %d bytes is below minimum of %d bytes (1 KB); "+
+			"check storage.data.size and capacityReservePercent settings", effectiveCapacity, minCapacity)
+	}
+	zone := cfg.zone
+	if zone == "" {
+		zone = defaultZoneName
+	}
+	hasWork := false
+	runningNodes := make(map[string]bool)
+	for _, node := range nodes {
+		runningNodes[node.id] = true
+		desiredTags := buildNodeTags(cfg.clusterName, cfg.namespace, node.tier, cfg.tags, node.podName, cfg.clusterUID)
+		var desiredCapacity *uint64
+		if node.tier == tierStorage || (node.tier == "" && !cfg.isGateway) {
+			cap := effectiveCapacity
+			desiredCapacity = &cap
+		}
+		desiredRole := garage.NodeRoleChange{ID: node.id, Zone: zone, Tags: desiredTags, Capacity: desiredCapacity}
+		existingRole, exists := existingRoles[node.id]
+		if exists {
+			legacyUIDOnly := existingRole.Zone == zone &&
+				sameRoleCapacity(existingRole.Capacity, desiredCapacity) &&
+				legacyRoleOnlyMissingClusterUID(existingRole.Tags, desiredTags, cfg.clusterUID)
+			if detectNodeConfigDrift(existingRole, zone, desiredTags, desiredCapacity) && !legacyUIDOnly {
+				hasWork = true
+			}
+			continue
+		}
+		if staged, stagedAlready := stagedNodes[node.id]; stagedAlready {
+			if !sameStagedRoleChange(staged, desiredRole) {
+				return false, fmt.Errorf("%w: staged bootstrap role for node %s does not match the current discovered identity", errLayoutMutationPending, shortID(node.id))
+			}
+			hasWork = true
+			continue
+		}
+		hasWork = true
+	}
+	if !cfg.skipStaleDetection && len(findStaleNodes(ctx, layout, zone, runningNodes, cfg.clusterUID)) > 0 {
+		hasWork = true
+	}
+	if len(layout.StagedRoleChanges) > 0 || layout.StagedParameters != nil {
+		hasWork = true
+	}
+	if zoneRedundancyDiffers(cfg.zoneRedundancy, layout.Parameters) {
+		hasWork = true
+	}
+	return hasWork, nil
+}
+
 // assignNewNodesToLayout assigns undiscovered nodes to the cluster layout and fixes config drift.
 //
 // Both storage- and gateway-tier pods are staged into the layout. Gateways
@@ -5623,7 +5710,7 @@ func assignNewNodesToLayout(ctx context.Context, garageClient *garage.Client, no
 	intendedChanges = append(intendedChanges, resumedRoles...)
 	intendedChanges = append(intendedChanges, allChanges...)
 	var desiredParameters *garage.LayoutParameters
-	if cfg.zoneRedundancy != nil {
+	if zoneRedundancyDiffers(cfg.zoneRedundancy, layout.Parameters) {
 		desiredParameters = &garage.LayoutParameters{ZoneRedundancy: cfg.zoneRedundancy}
 	}
 
@@ -5858,6 +5945,17 @@ func (r *GarageClusterReconciler) bootstrapCluster(ctx context.Context, cluster 
 
 	if layoutWritesBlocked(ctx) {
 		log.V(1).Info("Skipping layout assignment on a layout follower site")
+		return nil
+	}
+	layout, err := layoutClient.GetClusterLayout(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to get cluster layout: %w", err)
+	}
+	needsWrite, err := layoutAssignmentNeedsWrite(ctx, layout, nodes, cfg)
+	if err != nil {
+		return err
+	}
+	if !needsWrite {
 		return nil
 	}
 	return runResolvedLayoutMutation(ctx, r.safetyReader(), r.layoutMutationCoordinator(), cluster, layoutClient, func() error {
@@ -7006,7 +7104,9 @@ func (r *GarageClusterReconciler) connectAndObserveRemoteClusterWithLayout(
 	}
 	layoutCtx, layoutCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer layoutCancel()
-	if err := r.addRemoteNodesToLayout(layoutCtx, cluster, localClient, remoteClient, remoteStatus, localStatus, remote); err != nil {
+	if err := r.addRemoteNodesToLayout(layoutCtx, cluster, localClient, remoteClient, remoteStatus, localStatus, remote); stderrors.Is(err, errLayoutMutationBusy) {
+		log.V(1).Info("Waiting to import remote roles behind another layout writer", "cluster", remote.Name, "reason", err.Error())
+	} else if err != nil {
 		log.Error(err, "Failed to add remote nodes to layout", "cluster", remote.Name)
 		if stderrors.Is(err, errLayoutChangesDropped) {
 			emitLayoutEvent(r.EventRecorder, cluster, corev1.EventTypeWarning, eventReasonLayoutChangesDropped,
@@ -7364,23 +7464,140 @@ func (r *GarageClusterReconciler) addRemoteNodesToLayout(
 	localStatus *garage.ClusterStatus,
 	remote garagev1beta2.RemoteClusterConfig,
 ) error {
+	// Fetch the remote site's layout before taking the coordinator. Holding
+	// the in-process lock across a WAN Admin API call is what made healthy
+	// federation imports the longest contention window.
+	//
+	// UpdateClusterLayout merges into one global staging area (upstream
+	// src/api/admin/layout.rs:173-238, Garage v2.6.0). Apply requires
+	// version == current+1 and then clears staging (upstream
+	// src/rpc/layout/history.rs:273-292, v2.6.0), so a stale peek must be
+	// re-read under the lock before any stage or apply.
+	remoteLayout := peekRemoteClusterLayout(ctx, remoteClient, remoteStatus)
+	needsWrite, err := r.federatedImportNeedsWrite(ctx, cluster, localClient, remoteLayout, remoteStatus, localStatus, remote)
+	if err != nil {
+		return err
+	}
+	if !needsWrite {
+		return nil
+	}
 	return runResolvedLayoutMutation(ctx, r.safetyReader(), r.layoutMutationCoordinator(), cluster, localClient, func() error {
-		return r.addRemoteNodesToLayoutLocked(ctx, cluster, localClient, remoteClient, remoteStatus, localStatus, remote)
+		return r.addRemoteNodesToLayoutLocked(ctx, cluster, localClient, remoteLayout, remoteStatus, localStatus, remote)
 	})
+}
+
+func peekRemoteClusterLayout(ctx context.Context, remoteClient *garage.Client, remoteStatus *garage.ClusterStatus) *garage.ClusterLayout {
+	if remoteStatus == nil || remoteClient == nil {
+		return nil
+	}
+	log := logf.FromContext(ctx)
+	remoteLayout, err := remoteClient.GetClusterLayout(ctx)
+	if err != nil {
+		log.V(1).Info("Failed to get remote layout, will use committed roles only", "error", err)
+		return nil
+	}
+	return remoteLayout
+}
+
+func (r *GarageClusterReconciler) federatedImportNeedsWrite(
+	ctx context.Context,
+	cluster *garagev1beta2.GarageCluster,
+	localClient *garage.Client,
+	remoteLayout *garage.ClusterLayout,
+	remoteStatus *garage.ClusterStatus,
+	localStatus *garage.ClusterStatus,
+	remote garagev1beta2.RemoteClusterConfig,
+) (bool, error) {
+	log := logf.FromContext(ctx)
+	layout, err := localClient.GetClusterLayout(ctx)
+	if err != nil {
+		return false, fmt.Errorf("failed to get cluster layout: %w", err)
+	}
+	if err := requireMatchingFederatedReplicationFactor(cluster, layout, remoteLayout); err != nil {
+		emitLayoutEvent(r.EventRecorder, cluster, corev1.EventTypeWarning, eventReasonFederationReplicationFactorMismatch,
+			"federated import from %s refused: %v", remote.Name, err)
+		return false, err
+	}
+	if layout.Version == 0 {
+		peers := withFreshRemoteLayout(federatedPeerLayouts(ctx, r.Client, cluster), remote, remoteLayout)
+		if committed, ok := highestFederatedRemoteLayout(peers); ok &&
+			federatedJoinMustAwaitSharedLayout(layout, committed.layout) {
+			log.Info("Waiting to receive the federation's committed layout before importing remote roles",
+				"cluster", remote.Name, "committedRemote", committed.remote.Name,
+				"remoteLayoutVersion", committed.layout.Version)
+			return false, nil
+		}
+	}
+	if len(layout.StagedRoleChanges) > 0 {
+		// A previous import may need to reclaim or resume staged roles.
+		return true, nil
+	}
+	existingNodes := make(map[string]bool)
+	for _, role := range layout.Roles {
+		existingNodes[role.ID] = true
+	}
+	localGarageNodes, err := r.liveGarageNodesByID(ctx, cluster)
+	if err != nil {
+		return false, fmt.Errorf("listing local GarageNodes before federated import: %w", err)
+	}
+	var nodesToProcess []garage.NodeInfo
+	if remoteStatus != nil {
+		nodesToProcess = remoteStatus.Nodes
+	} else if localStatus != nil {
+		for _, node := range localStatus.Nodes {
+			if node.Role != nil && node.Role.Zone == remote.Zone {
+				nodesToProcess = append(nodesToProcess, node)
+			}
+		}
+	}
+	remoteStagedRoles := make(map[string]struct{})
+	if remoteLayout != nil {
+		for i := range remoteLayout.StagedRoleChanges {
+			staged := &remoteLayout.StagedRoleChanges[i]
+			if !staged.Remove {
+				remoteStagedRoles[staged.ID] = struct{}{}
+			}
+		}
+	}
+	for _, node := range nodesToProcess {
+		if node.Role != nil && nodeBelongsToClusterUID(node.Role.Tags, string(cluster.UID)) {
+			continue
+		}
+		if localGarageNodes[canonicalGarageNodeID(node.ID)] != nil {
+			continue
+		}
+		if existingNodes[node.ID] {
+			continue
+		}
+		if !node.IsUp {
+			continue
+		}
+		if node.Role == nil {
+			if _, ok := remoteStagedRoles[node.ID]; !ok {
+				continue
+			}
+		}
+		return true, nil
+	}
+	r.importDeferrals.clear(federatedImportDeferralKey(cluster, remote))
+	log.V(1).Info("All remote nodes already in layout", "cluster", remote.Name)
+	return false, nil
 }
 
 func (r *GarageClusterReconciler) addRemoteNodesToLayoutLocked(
 	ctx context.Context,
 	cluster *garagev1beta2.GarageCluster,
 	localClient *garage.Client,
-	remoteClient *garage.Client,
+	remoteLayout *garage.ClusterLayout,
 	remoteStatus *garage.ClusterStatus,
 	localStatus *garage.ClusterStatus,
 	remote garagev1beta2.RemoteClusterConfig,
 ) error {
 	log := logf.FromContext(ctx)
 
-	// Get local layout
+	// Re-read the local layout under the coordinator. The remote layout was
+	// fetched before the lock so this critical section never waits on a
+	// remote Admin API.
 	layout, err := localClient.GetClusterLayout(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get cluster layout: %w", err)
@@ -7396,20 +7613,6 @@ func (r *GarageClusterReconciler) addRemoteNodesToLayoutLocked(
 	localStagedRoles := make(map[string]garage.NodeRoleChange)
 	for _, staged := range layout.StagedRoleChanges {
 		localStagedRoles[staged.ID] = staged
-	}
-
-	// Get remote layout to check for staged role changes (best-effort).
-	// Only attempt this when we have a fresh remoteStatus, meaning the remote
-	// API was reachable. When remoteStatus is nil we're in the recovery path
-	// (using local status) and the remote API is likely hanging — skip to avoid
-	// a wasted timeout on every reconciliation.
-	var remoteLayout *garage.ClusterLayout
-	if remoteStatus != nil && remoteClient != nil {
-		remoteLayout, err = remoteClient.GetClusterLayout(ctx)
-		if err != nil {
-			log.V(1).Info("Failed to get remote layout, will use committed roles only", "error", err)
-			remoteLayout = nil
-		}
 	}
 
 	// Every configured remote's layout, read at most once per federation pass
@@ -7998,6 +8201,10 @@ func (r *GarageClusterReconciler) handleOperationalAnnotations(ctx context.Conte
 			ctx, r.safetyReader(), r.layoutMutationCoordinator(), cluster,
 			func() error { return garageClient.RevertClusterLayout(ctx) },
 		); err != nil {
+			if stderrors.Is(err, errLayoutMutationBusy) {
+				log.V(1).Info("Waiting to revert staged layout behind another layout writer", "reason", err.Error())
+				return err
+			}
 			recordOp("RevertLayout", err)
 			return fmt.Errorf("revert-layout failed: %w", err)
 		} else {
