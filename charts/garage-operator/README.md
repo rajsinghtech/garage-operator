@@ -66,6 +66,11 @@ See [values.yaml](values.yaml) for the full list of configurable parameters.
 | `leaderElection.unsafeAllowDisabled` | Explicitly acknowledge unsupported single-replica operation without leader election | `false` |
 | `logLevel` | Operator log level | `info` |
 | `clusterDomain` | Kubernetes cluster domain used for service FQDNs | `cluster.local` |
+| `extraArgs` | Extra arguments for the manager container, appended after the chart's own | `[]` |
+| `extraEnv` | Extra environment variables for the manager container | `[]` |
+| `extraVolumes` | Extra volumes for the operator pod | `[]` |
+| `extraVolumeMounts` | Extra volume mounts for the manager container | `[]` |
+| `extraContainers` | Extra containers for the operator pod | `[]` |
 
 ### CRDs
 
@@ -113,6 +118,39 @@ authorization. The ServiceMonitor authenticates with Prometheus' own service
 account token, so bind that account to the `metrics-reader` ClusterRole. A
 PodMonitor cannot read that token file; set `podMonitor.authorization` to a
 Secret holding a token for an account bound to the same ClusterRole.
+
+By default the endpoint serves a self-signed certificate generated at each
+start, so the monitors skip verification. To serve one issued by cert-manager,
+mount its Secret, pass `--metrics-cert-path`, and have the monitor verify it:
+
+```yaml
+extraArgs:
+  - --metrics-cert-path=/tmp/k8s-metrics-server/metrics-certs
+extraVolumes:
+  - name: metrics-certs
+    secret:
+      secretName: garage-operator-metrics-cert
+extraVolumeMounts:
+  - name: metrics-certs
+    mountPath: /tmp/k8s-metrics-server/metrics-certs
+    readOnly: true
+serviceMonitor:
+  enabled: true
+  tlsConfig:
+    insecureSkipVerify: false
+    serverName: garage-operator-metrics.garage-operator-system.svc
+    ca:
+      secret:
+        name: garage-operator-metrics-cert
+        key: ca.crt
+```
+
+`serverName` is the metrics Service (`<fullname>-metrics`) of a release named
+`garage-operator` in `garage-operator-system`; the Secret is the `secretName`
+of a cert-manager `Certificate` with that name in its `dnsNames`, and a
+monitor reads the CA Secret from its own namespace. Set
+`insecureSkipVerify: false` explicitly, because Helm merges `tlsConfig` with
+the chart default; `podMonitor.tlsConfig` takes the same fields.
 
 ### Webhooks
 

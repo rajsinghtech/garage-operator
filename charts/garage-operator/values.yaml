@@ -297,6 +297,21 @@ priorityClassName: ""
 # -- Termination grace period in seconds
 terminationGracePeriodSeconds: 10
 
+# -- Extra arguments for the manager container, appended after the chart's own
+extraArgs: []
+
+# -- Extra environment variables for the manager container
+extraEnv: []
+
+# -- Extra volumes for the operator pod
+extraVolumes: []
+
+# -- Extra volume mounts for the manager container
+extraVolumeMounts: []
+
+# -- Extra containers for the operator pod
+extraContainers: []
+
 # CRD installation
 crds:
   # -- Install CRDs with Helm
