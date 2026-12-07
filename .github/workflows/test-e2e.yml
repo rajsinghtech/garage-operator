@@ -259,7 +259,7 @@ jobs:
       - name: Install Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
         with:
-          version: v4.3.2
+          version: v4.3.3
 
       - name: Run single-cluster e2e tests
         run: make test-e2e-cluster E2E_SCRIPT_ARGS=--skip-build
@@ -307,7 +307,7 @@ jobs:
       - name: Install Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
         with:
-          version: v4.3.2
+          version: v4.3.3
 
       - name: Run COSI e2e tests
         run: make test-e2e-cosi E2E_SCRIPT_ARGS=--skip-build
@@ -351,7 +351,7 @@ jobs:
       - name: Install Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
         with:
-          version: v4.3.2
+          version: v4.3.3
 
       - name: Run multi-cluster e2e tests
         run: make test-e2e-multicluster E2E_SCRIPT_ARGS=--skip-build
@@ -395,7 +395,7 @@ jobs:
       - name: Install Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
         with:
-          version: v4.3.2
+          version: v4.3.3
 
       - name: Run external gateway e2e tests
         run: make test-e2e-external-gateway E2E_SCRIPT_ARGS=--skip-build
@@ -443,7 +443,7 @@ jobs:
       - name: Install Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
         with:
-          version: v4.3.2
+          version: v4.3.3
 
       - name: Run upgrade e2e tests
         run: make test-e2e-upgrade E2E_SCRIPT_ARGS=--skip-build
@@ -487,7 +487,7 @@ jobs:
       - name: Install Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
         with:
-          version: v4.3.2
+          version: v4.3.3
 
       - name: Run IPv6 dual-stack e2e tests
         run: make test-e2e-ipv6 E2E_SCRIPT_ARGS=--skip-build
