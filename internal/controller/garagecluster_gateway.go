@@ -891,3 +891,83 @@ func staleGatewayRoles(
 	}
 	return stale
 }
+
+// edgeGatewayDesiredPodNames returns the StatefulSet pod names an edge gateway
+// is supposed to run. Their layout roles survive a restart: the pod keeps its
+// metadata PVC and therefore its node_key (#732).
+func edgeGatewayDesiredPodNames(cluster *garagev1beta2.GarageCluster) map[string]bool {
+	if cluster == nil || !cluster.HasGatewayTier() || cluster.HasStorageTier() || cluster.Spec.Gateway == nil {
+		return nil
+	}
+	names := make(map[string]bool, cluster.Spec.Gateway.Replicas)
+	for ordinal := int32(0); ordinal < cluster.Spec.Gateway.Replicas; ordinal++ {
+		names[fmt.Sprintf("%s-%d", gatewayWorkloadName(cluster), ordinal)] = true
+	}
+	return names
+}
+
+// isEdgeGatewayWithLayoutTarget reports whether this is a gateway-only cluster
+// whose gateway roles live in a layout the operator can read (clusterRef or
+// adminApiEndpoint). bootstrapPeers-only gateways have no Admin client for the
+// storage layout.
+func isEdgeGatewayWithLayoutTarget(cluster *garagev1beta2.GarageCluster) bool {
+	return cluster != nil && cluster.HasGatewayTier() && !cluster.HasStorageTier() &&
+		cluster.Spec.ConnectTo != nil &&
+		(cluster.Spec.ConnectTo.ClusterRef != nil || cluster.Spec.ConnectTo.AdminAPIEndpoint != "")
+}
+
+// edgeGatewayPodsWithoutLayoutRole compares the node ID each running edge
+// gateway pod reports about itself with the roles of the current layout it is
+// supposed to belong to. A gateway outside layout.all_nodes() (which includes
+// capacity-less roles, garage v2.6.0 src/rpc/layout/version.rs:40-44) is not a
+// storage or write target of the full-copy tables
+// (src/table/replication/fullcopy.rs:38-40,113-118), so the S3 signature
+// check's get_local() key lookup (src/api/common/signature/payload.rs:425-429)
+// misses keys
+// created after the role was dropped and answers 403 "No such key" (#732).
+func (r *GarageClusterReconciler) edgeGatewayPodsWithoutLayoutRole(
+	ctx context.Context,
+	cluster *garagev1beta2.GarageCluster,
+) ([]string, error) {
+	nodes, err := r.discoverLiveEdgeGatewayNodes(ctx, cluster)
+	if err != nil {
+		return nil, err
+	}
+	if len(nodes) == 0 {
+		return nil, nil
+	}
+	layoutClient, err := r.gatewayLayoutClient(ctx, cluster)
+	if err != nil {
+		return nil, err
+	}
+	lctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	layout, err := layoutClient.GetClusterLayout(lctx)
+	if err != nil {
+		return nil, fmt.Errorf("reading the gateway layout: %w", err)
+	}
+	return gatewayNodesWithoutLayoutRole(layout, nodes), nil
+}
+
+// gatewayNodesWithoutLayoutRole lists "<pod> (<shortNodeID>)" for every
+// discovered identity without a role in the current layout version. Staged
+// additions do not count: Garage only routes full-copy writes to committed
+// roles.
+func gatewayNodesWithoutLayoutRole(layout *garage.ClusterLayout, nodes []bootstrapNodeInfo) []string {
+	if layout == nil {
+		return nil
+	}
+	roles := make(map[string]bool, len(layout.Roles))
+	for i := range layout.Roles {
+		roles[canonicalGarageNodeID(layout.Roles[i].ID)] = true
+	}
+	var missing []string
+	for _, n := range nodes {
+		if n.id == "" || roles[canonicalGarageNodeID(n.id)] {
+			continue
+		}
+		missing = append(missing, fmt.Sprintf("%s (%s)", n.podName, shortID(n.id)))
+	}
+	sort.Strings(missing)
+	return missing
+}

@@ -160,7 +160,8 @@ const (
 	ConditionPeerUnreachable = "PeerUnreachable"
 
 	// ConditionGatewayLayoutDegraded is True when one or more operator-owned
-	// gateway GarageNodes report status.inLayout == false. A gateway pod is
+	// gateway GarageNodes report status.inLayout == false, or when a running
+	// edge-gateway pod's own node ID has no role in the layout (#732). A gateway pod is
 	// supposed to hold a capacity:nil layout role so key_table/bucket_table are
 	// full-replicated locally and S3 sig-auth resolves keys via get_local()
 	// without an RPC to the storage tier (#209). When that role is missing the
