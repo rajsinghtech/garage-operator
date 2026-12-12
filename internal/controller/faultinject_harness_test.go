@@ -335,7 +335,15 @@ func (g *fakeGarage) handle(r *http.Request) fgResp {
 		var body garage.UpdateBucketRequestBody
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		if body.WebsiteAccess != nil {
-			b.Website = body.WebsiteAccess
+			// Mirror Garage's UpdateBucket validation (src/api/admin/bucket.rs:339-378).
+			wa := body.WebsiteAccess
+			if wa.Enabled && wa.IndexDocument == "" {
+				return fgResp{status: http.StatusBadRequest, body: map[string]string{"code": "InvalidRequest", "message": "Bad request: Please specify indexDocument when enabling website access."}}
+			}
+			if !wa.Enabled && (wa.IndexDocument != "" || wa.ErrorDocument != "") {
+				return fgResp{status: http.StatusBadRequest, body: map[string]string{"code": "InvalidRequest", "message": "Bad request: Cannot specify indexDocument or errorDocument when disabling website access."}}
+			}
+			b.Website = wa
 		}
 		if body.Quotas != nil {
 			b.Quotas = body.Quotas

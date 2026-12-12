@@ -552,6 +552,29 @@ func TestFaultSweep_GarageBucketDisableWebsiteAndQuota(t *testing.T) {
 	}))
 }
 
+// Website disabled with the CRD-defaulted indexDocument still on the spec
+// (issue #731): the request to Garage must carry only enabled=false.
+func TestFaultSweep_GarageBucketDisableWebsiteKeepsDefaultedIndex(t *testing.T) {
+	nn := types.NamespacedName{Name: "bucket-one", Namespace: fiNS}
+	sweepFaults(t, bucketScenario("bucket-disable-website-index", func(b *garagev1beta1.GarageBucket) {
+		b.Spec.Website = &garagev1beta1.WebsiteConfig{Enabled: ptr.To(true), IndexDocument: "index.html"}
+	}, nil, false, scenarioHooks{
+		after: func(ctx context.Context, kube client.Client, gf *fakeGarage) error {
+			return updateObj(ctx, kube, &garagev1beta1.GarageBucket{}, nn, func(b *garagev1beta1.GarageBucket) {
+				b.Spec.Website = &garagev1beta1.WebsiteConfig{Enabled: ptr.To(false), IndexDocument: "index.html"}
+			})
+		},
+		final: func(ctx context.Context, kube client.Client, gf *fakeGarage) bool {
+			gf.mu.Lock()
+			defer gf.mu.Unlock()
+			for _, gb := range gf.buckets {
+				return gb.Website == nil || !gb.Website.Enabled
+			}
+			return false
+		},
+	}))
+}
+
 func TestFaultSweep_GarageKeyRenameSecret(t *testing.T) {
 	nn := types.NamespacedName{Name: "k1", Namespace: fiNS}
 	sweepFaults(t, keyScenario("key-rename-secret", func(k *garagev1beta1.GarageKey) {

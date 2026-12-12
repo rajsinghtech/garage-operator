@@ -915,8 +915,18 @@ func buildWebsiteAccess(spec *garagev1beta1.WebsiteConfig, existing *garage.Buck
 		return nil
 	}
 	enabled := spec.Enabled != nil && *spec.Enabled
+	if !enabled {
+		// Garage rejects indexDocument/errorDocument when disabling website
+		// access (src/api/admin/bucket.rs:374-378), and the CRD defaults
+		// indexDocument to index.html even when enabled=false. Send only
+		// enabled=false, and only if Garage still has website access on.
+		if existing.WebsiteAccess {
+			return &garage.UpdateBucketWebsiteAccess{Enabled: false}
+		}
+		return nil
+	}
 	indexDoc := spec.IndexDocument
-	if enabled && indexDoc == "" {
+	if indexDoc == "" {
 		indexDoc = "index.html"
 	}
 
@@ -927,8 +937,7 @@ func buildWebsiteAccess(spec *garagev1beta1.WebsiteConfig, existing *garage.Buck
 		currentError = existing.WebsiteConfig.ErrorDocument
 	}
 
-	if enabled != existing.WebsiteAccess ||
-		(enabled && (indexDoc != currentIndex || spec.ErrorDocument != currentError)) {
+	if !existing.WebsiteAccess || indexDoc != currentIndex || spec.ErrorDocument != currentError {
 		return &garage.UpdateBucketWebsiteAccess{
 			Enabled:       enabled,
 			IndexDocument: indexDoc,
