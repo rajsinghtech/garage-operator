@@ -9229,7 +9229,7 @@
           "additionalProperties": false
         },
         "gatewayNodesNotInLayout": {
-          "description": "GatewayNodesNotInLayout lists operator-owned gateway GarageNodes that report\nstatus.inLayout == false \u2014 they have lost the capacity:nil layout role that\nkeeps S3 sig-auth data replicated locally (#209), so signed requests can\nfail with \"No such key\".\nDrives the GatewayLayoutDegraded condition. Empty when every gateway node\nholds its role.",
+          "description": "GatewayNodesNotInLayout lists managed gateway identities without a role in\nthe current layout: operator-owned gateway GarageNodes of a unified cluster\nthat report status.inLayout == false, and running edge-gateway pods (as\n\"<pod> (<shortNodeId>)\") whose self-reported node ID has no role (#732).\nSuch a gateway has lost the capacity:nil layout role that keeps S3 sig-auth\ndata replicated locally (#209), so signed requests can fail with\n\"No such key\".\nDrives the GatewayLayoutDegraded condition. Empty when every gateway node\nholds its role.",
           "items": {
             "type": "string"
           },

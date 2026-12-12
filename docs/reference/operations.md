@@ -71,7 +71,7 @@ package for compatibility but are not emitted as independent status conditions.
 | `GarageCluster` | `PublicEndpointReady` | Configured public RPC Services are reconciled; relevant when a public endpoint is requested |
 | `GarageCluster` | `ManagementHandleReady` | A connectTo-only handle can reach the external Admin API |
 | `GarageCluster` | `GatewayConnected` | Gateway RPC state; bidirectional or intentional forward-only connectivity can be True, while a configured-but-unreachable reverse path is False/partial |
-| `GarageCluster` | `GatewayLayoutDegraded` | True means an operator-owned unified gateway lacks its capacity-less layout role |
+| `GarageCluster` | `GatewayLayoutDegraded` | True means an operator-owned gateway (a unified-cluster gateway GarageNode or a running edge-gateway pod, compared by its actual node ID) lacks its capacity-less layout role |
 | `GarageCluster` | `GatewayTombstones` | True means stale gateway roles await removal or normal layout convergence |
 | `GarageCluster` | `QuorumAtRisk` | True means one or more Garage partitions lack write quorum |
 | `GarageCluster` | `PeerUnreachable` | True means a peer has sustained unreachability |

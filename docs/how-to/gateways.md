@@ -38,7 +38,7 @@ kubectl get garagenodes -A \
   -o custom-columns=NAME:.metadata.name,ID:.status.nodeId,IN_LAYOUT:.status.inLayout,CONNECTED:.status.connected
 ```
 
-If `GatewayLayoutDegraded=True`, inspect the named `GarageNode`s before forcing a layout action. A missing capacity-less role can cause signed requests to fail with `No such key`.
+If `GatewayLayoutDegraded=True`, inspect the named `GarageNode`s (unified clusters) or edge gateway pods before forcing a layout action. A missing capacity-less role can cause signed requests to fail with `No such key`.
 
 ## Edge gateways
 

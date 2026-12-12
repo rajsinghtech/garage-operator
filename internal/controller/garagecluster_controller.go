@@ -1518,16 +1518,35 @@ func (r *GarageClusterReconciler) collectLiveEdgeGatewayNodeIDs(
 	ctx context.Context,
 	cluster *garagev1beta2.GarageCluster,
 ) (map[string]bool, error) {
-	nodeIDs := make(map[string]bool)
+	nodes, err := r.discoverLiveEdgeGatewayNodes(ctx, cluster)
+	if err != nil {
+		return nil, err
+	}
+	nodeIDs := make(map[string]bool, len(nodes))
+	for _, discovered := range nodes {
+		if discovered.id != "" {
+			nodeIDs[discovered.id] = true
+		}
+	}
+	return nodeIDs, nil
+}
+
+// discoverLiveEdgeGatewayNodes returns the exact identity of every running pod
+// controlled by this edge cluster's gateway StatefulSet, as each pod reports it
+// through its own Admin API.
+func (r *GarageClusterReconciler) discoverLiveEdgeGatewayNodes(
+	ctx context.Context,
+	cluster *garagev1beta2.GarageCluster,
+) ([]bootstrapNodeInfo, error) {
 	if cluster == nil || !cluster.HasGatewayTier() || cluster.HasStorageTier() {
-		return nodeIDs, nil
+		return nil, nil
 	}
 
 	statefulSet := &appsv1.StatefulSet{}
 	key := types.NamespacedName{Name: gatewayWorkloadName(cluster), Namespace: cluster.Namespace}
 	if err := r.safetyReader().Get(ctx, key, statefulSet); err != nil {
 		if errors.IsNotFound(err) {
-			return nodeIDs, nil
+			return nil, nil
 		}
 		return nil, fmt.Errorf("reading edge gateway StatefulSet: %w", err)
 	}
@@ -1552,12 +1571,7 @@ func (r *GarageClusterReconciler) collectLiveEdgeGatewayNodeIDs(
 		}
 		ownedRunning = append(ownedRunning, *pod)
 	}
-	for _, discovered := range r.discoverNodesWithMountedStaticCredentials(ctx, ownedRunning, getAdminPort(cluster)) {
-		if discovered.id != "" {
-			nodeIDs[discovered.id] = true
-		}
-	}
-	return nodeIDs, nil
+	return r.discoverNodesWithMountedStaticCredentials(ctx, ownedRunning, getAdminPort(cluster)), nil
 }
 
 // collectLiveLegacyStorageNodeIDs closes the upgrade/delete window before the
@@ -4740,10 +4754,24 @@ func (r *GarageClusterReconciler) updateStatusFromCluster(ctx context.Context, c
 	// (status.inLayout == false). In a unified cluster the gateway tier runs as
 	// per-node GarageNodes with a capacity:nil role; if that role is dropped the
 	// node loses its locally replicated authentication records and signed requests
-	// can fail with "No such key" (#209). Only meaningful for unified
-	// clusters — edge gateways own no gateway GarageNodes, so the list is empty.
+	// can fail with "No such key" (#209). Unified clusters read each gateway
+	// GarageNode's status.inLayout; edge gateways own no GarageNodes, so their
+	// running pods' self-reported node IDs are compared with the layout (#732).
+	previousGatewayNodesNotInLayout := cluster.Status.GatewayNodesNotInLayout
 	cluster.Status.GatewayNodesNotInLayout = nil
-	if cluster.HasStorageTier() && cluster.HasGatewayTier() {
+	if isEdgeGatewayWithLayoutTarget(cluster) {
+		// #732: edge gateways own no GarageNodes, so compare the live gateway
+		// pods' actual node IDs with the roles in the shared layout instead.
+		missing, err := r.edgeGatewayPodsWithoutLayoutRole(ctx, cluster)
+		if err != nil {
+			// Unknown is not healthy: keep the last observation rather than
+			// reporting every gateway as holding its role.
+			log.V(1).Info("Could not compare edge gateway identities with the layout", "error", err)
+			cluster.Status.GatewayNodesNotInLayout = previousGatewayNodesNotInLayout
+		} else {
+			cluster.Status.GatewayNodesNotInLayout = missing
+		}
+	} else if cluster.HasStorageTier() && cluster.HasGatewayTier() {
 		gwNodes := &garagev1beta1.GarageNodeList{}
 		if err := r.List(ctx, gwNodes,
 			client.InNamespace(cluster.Namespace),
@@ -4983,6 +5011,11 @@ type layoutConfig struct {
 	clusterUID             string                 // Globally unique site ownership tag for federated layouts
 	zoneRedundancy         *garage.ZoneRedundancy // Zone redundancy setting from cluster spec
 	skipStaleDetection     bool                   // Skip stale node removal when some pods are not yet identified
+	// desiredPodNames are the pod names the workload is supposed to run (edge
+	// gateway StatefulSet ordinals). A role tagged with one of these names whose
+	// pod has not reported an identity this pass is restarting, not stale (#732).
+	// nil keeps the historical "not identified means stale" behavior.
+	desiredPodNames map[string]bool
 }
 
 // managedAdminPort resolves the one TCP port used by Garage, Services, direct
@@ -5420,7 +5453,7 @@ func calculateEffectiveCapacity(capacity uint64, reservePercent int) uint64 {
 // It only considers nodes that belong to this cluster (identified by exact clusterName tag match).
 // This prevents accidentally removing nodes from other clusters (e.g., a gateway cluster
 // shouldn't remove storage nodes, and vice versa).
-func findStaleNodes(ctx context.Context, layout *garage.ClusterLayout, zone string, runningNodes map[string]bool, clusterUID string) []garage.NodeRoleChange {
+func findStaleNodes(ctx context.Context, layout *garage.ClusterLayout, zone string, runningNodes map[string]bool, clusterUID string, restartingPods map[string]bool) []garage.NodeRoleChange {
 	log := logf.FromContext(ctx)
 
 	// Nodes already staged for re-addition are skipped to avoid racing a
@@ -5460,6 +5493,20 @@ func findStaleNodes(ctx context.Context, layout *garage.ClusterLayout, zone stri
 		if !nodeBelongsToClusterUID(role.Tags, clusterUID) {
 			continue
 		}
+		// #732: a role whose pod is still desired but has not reported an
+		// identity on this pass (Pending, ContainerCreating, Terminating, admin
+		// API not up yet) belongs to a restarting pod. With a persistent
+		// metadata dir Garage reloads the same node_key and comes back as the
+		// same node (garage v2.6.0 src/rpc/system.rs:210-225), so removing the
+		// role here drops a gateway that is about to serve traffic again. Only
+		// a desired pod that is now running a *different* identity proves the
+		// role was replaced; long-dead roles are left to the dwell-gated
+		// gateway tombstone reaper.
+		if roleTaggedWithAny(role.Tags, restartingPods) {
+			log.V(1).Info("Keeping layout role of a desired pod that has not reported its identity yet",
+				"nodeId", shortID(role.ID), "tags", role.Tags)
+			continue
+		}
 
 		log.Info("Found stale node in layout", "nodeId", shortID(role.ID), "zone", role.Zone, "tags", role.Tags)
 		staleRoles = append(staleRoles, garage.NodeRoleChange{
@@ -5468,6 +5515,39 @@ func findStaleNodes(ctx context.Context, layout *garage.ClusterLayout, zone stri
 		})
 	}
 	return staleRoles
+}
+
+// restartingDesiredPods returns the desired pod names that have no discovered
+// identity in nodes. Their layout roles must not be treated as stale.
+func restartingDesiredPods(desired map[string]bool, nodes []bootstrapNodeInfo) map[string]bool {
+	if len(desired) == 0 {
+		return nil
+	}
+	identified := make(map[string]bool, len(nodes))
+	for _, n := range nodes {
+		if n.id != "" {
+			identified[n.podName] = true
+		}
+	}
+	restarting := make(map[string]bool)
+	for name := range desired {
+		if !identified[name] {
+			restarting[name] = true
+		}
+	}
+	return restarting
+}
+
+func roleTaggedWithAny(tags []string, names map[string]bool) bool {
+	if len(names) == 0 {
+		return false
+	}
+	for _, tag := range tags {
+		if names[tag] {
+			return true
+		}
+	}
+	return false
 }
 
 // countTotalNodesAfterApply calculates how many nodes will exist after staged changes are applied.
@@ -5559,7 +5639,7 @@ func layoutAssignmentNeedsWrite(ctx context.Context, layout *garage.ClusterLayou
 		}
 		hasWork = true
 	}
-	if !cfg.skipStaleDetection && len(findStaleNodes(ctx, layout, zone, runningNodes, cfg.clusterUID)) > 0 {
+	if !cfg.skipStaleDetection && len(findStaleNodes(ctx, layout, zone, runningNodes, cfg.clusterUID, restartingDesiredPods(cfg.desiredPodNames, nodes))) > 0 {
 		hasWork = true
 	}
 	if len(layout.StagedRoleChanges) > 0 || layout.StagedParameters != nil {
@@ -5698,7 +5778,7 @@ func assignNewNodesToLayout(ctx context.Context, garageClient *garage.Client, no
 	// mark its layout entry as stale and destroy the cluster layout on restart.
 	var staleRoles []garage.NodeRoleChange
 	if !cfg.skipStaleDetection {
-		staleRoles = findStaleNodes(ctx, layout, zone, runningNodes, cfg.clusterUID)
+		staleRoles = findStaleNodes(ctx, layout, zone, runningNodes, cfg.clusterUID, restartingDesiredPods(cfg.desiredPodNames, nodes))
 	}
 
 	// Combine all changes: new nodes, drift fixes, and stale node removals
@@ -5912,6 +5992,7 @@ func (r *GarageClusterReconciler) bootstrapCluster(ctx context.Context, cluster 
 		}
 	}
 	cfg.skipStaleDetection = skipStale
+	cfg.desiredPodNames = edgeGatewayDesiredPodNames(cluster)
 
 	// Calculate capacity from storage config
 	cfg.capacity = r.calculateNodeCapacity(cluster)

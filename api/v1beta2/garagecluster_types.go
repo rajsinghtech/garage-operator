@@ -2320,10 +2320,13 @@ type GarageClusterStatus struct {
 	// +optional
 	UnreachablePeers []string `json:"unreachablePeers,omitempty"`
 
-	// GatewayNodesNotInLayout lists operator-owned gateway GarageNodes that report
-	// status.inLayout == false — they have lost the capacity:nil layout role that
-	// keeps S3 sig-auth data replicated locally (#209), so signed requests can
-	// fail with "No such key".
+	// GatewayNodesNotInLayout lists managed gateway identities without a role in
+	// the current layout: operator-owned gateway GarageNodes of a unified cluster
+	// that report status.inLayout == false, and running edge-gateway pods (as
+	// "<pod> (<shortNodeId>)") whose self-reported node ID has no role (#732).
+	// Such a gateway has lost the capacity:nil layout role that keeps S3 sig-auth
+	// data replicated locally (#209), so signed requests can fail with
+	// "No such key".
 	// Drives the GatewayLayoutDegraded condition. Empty when every gateway node
 	// holds its role.
 	// +optional
