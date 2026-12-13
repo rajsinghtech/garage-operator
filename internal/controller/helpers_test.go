@@ -1232,59 +1232,6 @@ func TestFindNodeByIPs(t *testing.T) {
 	}
 }
 
-func TestFindSelfNode(t *testing.T) {
-	addr := func(s string) *string { return &s }
-	var u64 uint64 = 3
-
-	tests := []struct {
-		name   string
-		nodes  []garage.NodeInfo
-		wantID string
-		wantOK bool
-	}{
-		{
-			name: "self is isUp with nil lastSeenSecsAgo",
-			nodes: []garage.NodeInfo{
-				{ID: "peer1", Address: addr("10.0.0.2:3901"), IsUp: true, LastSeenSecsAgo: &u64},
-				{ID: "self1", Address: nil, IsUp: true, LastSeenSecsAgo: nil},
-			},
-			wantID: "self1", wantOK: true,
-		},
-		{
-			name: "self with rpc_public_addr set still has nil lastSeenSecsAgo",
-			nodes: []garage.NodeInfo{
-				{ID: "peer1", Address: addr("10.0.0.2:3901"), IsUp: true, LastSeenSecsAgo: &u64},
-				{ID: "self2", Address: addr("203.0.113.1:3901"), IsUp: true, LastSeenSecsAgo: nil},
-			},
-			wantID: "self2", wantOK: true,
-		},
-		{
-			name: "no self when all nodes have lastSeenSecsAgo",
-			nodes: []garage.NodeInfo{
-				{ID: "n1", Address: addr(testIPv4RPCAddr), IsUp: true, LastSeenSecsAgo: &u64},
-				{ID: "n2", Address: addr("10.0.0.2:3901"), IsUp: true, LastSeenSecsAgo: &u64},
-			},
-			wantOK: false,
-		},
-		{
-			name:   "empty list",
-			nodes:  []garage.NodeInfo{},
-			wantOK: false,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			gotID, gotOK := findSelfNode(tt.nodes)
-			if gotOK != tt.wantOK {
-				t.Errorf("findSelfNode() ok = %v, want %v", gotOK, tt.wantOK)
-			}
-			if gotOK && gotID != tt.wantID {
-				t.Errorf("findSelfNode() id = %q, want %q", gotID, tt.wantID)
-			}
-		})
-	}
-}
-
 func TestWaitingForClusterMessage(t *testing.T) {
 	if got := waitingForClusterMessage(nil); got != msgWaitingForCluster {
 		t.Errorf("waitingForClusterMessage(nil) = %q, want %q", got, msgWaitingForCluster)

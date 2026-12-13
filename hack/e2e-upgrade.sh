@@ -224,6 +224,7 @@ start_availability_loop() {
 expect="$1"
 s3_url="$2"
 admin_url="$3"
+echo $$ > /tmp/loop.pid
 : > /tmp/availability.log
 while [ ! -f /tmp/stop ]; do
   ts=$(date +%s)
@@ -235,15 +236,17 @@ while [ ! -f /tmp/stop ]; do
 done
 SH
     kubectl exec --request-timeout=90s upgrade-probe -n "$NAMESPACE" -- sh -c '
-        rm -f /tmp/stop /tmp/loop.out
+        rm -f /tmp/stop /tmp/loop.out /tmp/loop.pid
         setsid nohup sh /tmp/loop.sh "$1" "$2" "$3" </dev/null >/tmp/loop.out 2>&1 &
-        echo $! > /tmp/loop.pid
+        # Check the PID the loop writes itself. $! is the setsid wrapper, which
+        # busybox forks away from when the caller already leads a process
+        # group, so it can exit while the loop keeps sampling.
         i=0
         while [ "$i" -lt 45 ]; do
             if [ -s /tmp/availability.log ]; then
                 exit 0
             fi
-            if ! kill -0 "$(cat /tmp/loop.pid)" 2>/dev/null; then
+            if [ -s /tmp/loop.pid ] && ! kill -0 "$(cat /tmp/loop.pid)" 2>/dev/null; then
                 echo "availability loop exited before first sample:" >&2
                 cat /tmp/loop.out >&2 || true
                 exit 1
