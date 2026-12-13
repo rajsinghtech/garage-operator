@@ -91,8 +91,13 @@ func issue696ExemptRetiringNodes(namespace, clusterName string) []client.Object 
 
 // #696: the coordinator's fresh re-list under the layout lock treated exempt
 // retiring GarageNodes as "newly observed" and never replaced an outdated pod.
-func TestStorageRolloutReplacesPodWhileExemptRetiringNodesExist(t *testing.T) {
-	ctx := context.Background()
+// singleStatefulSetRolloutFixture is one Connected, InLayout GarageNode whose
+// StatefulSet template moved to a new revision while its Ready Pod still runs
+// the old one, i.e. the next actor of a parent-controlled OnDelete rollout.
+func singleStatefulSetRolloutFixture(
+	t *testing.T, ctx context.Context, extra ...client.Object,
+) (*garagev1beta2.GarageCluster, *garagev1beta1.GarageNode, *corev1.Pod, client.Client) {
+	t.Helper()
 	scheme := issue696Scheme(t)
 
 	cluster := &garagev1beta2.GarageCluster{ObjectMeta: metav1.ObjectMeta{Name: testSiteA, Namespace: testGarageValue, UID: testClusterUID, Generation: 1}}
@@ -158,13 +163,21 @@ func TestStorageRolloutReplacesPodWhileExemptRetiringNodesExist(t *testing.T) {
 		Immutable: ptrTo(true),
 		Data:      map[string]string{configFileName: configBody},
 	})
-	objects = append(objects, issue696ExemptRetiringNodes(cluster.Namespace, cluster.Name)...)
+	objects = append(objects, extra...)
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).
 		WithStatusSubresource(&garagev1beta2.GarageCluster{}).
 		WithObjects(objects...).Build()
 	if err := fakeClient.Get(ctx, clientKey(cluster), cluster); err != nil {
 		t.Fatal(err)
 	}
+	return cluster, node, pod, fakeClient
+}
+
+func TestStorageRolloutReplacesPodWhileExemptRetiringNodesExist(t *testing.T) {
+	ctx := context.Background()
+	cluster, node, pod, fakeClient := singleStatefulSetRolloutFixture(
+		t, ctx, issue696ExemptRetiringNodes(testGarageValue, testSiteA)...,
+	)
 	reconciler := &GarageClusterReconciler{
 		Client: fakeClient, LayoutMutations: NewLayoutMutationCoordinator(),
 		nodeLocalPoolRolloutStateGetter: func(context.Context, *garagev1beta2.GarageCluster) (*nodeLocalPoolRolloutGarageState, error) {

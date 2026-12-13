@@ -27,7 +27,7 @@ Manual mode makes each `GarageNode` an independent declarative identity. It is a
 
 ## Safe changes
 
-An ordinary image, config, or pod-template update uses a parent-controlled `OnDelete` handoff for identity-bearing workloads. The operator replaces at most one actor at a time, verifies the exact replacement Pod and Garage identity, waits for layout and health to settle, and then continues.
+An ordinary image, config, or pod-template update uses a parent-controlled `OnDelete` handoff for identity-bearing workloads. The operator replaces at most one actor at a time, verifies the exact replacement Pod and Garage identity, waits for layout and health to settle, and then continues. Before it stops the next actor, every Ready storage and gateway Pod of the layout (including gateway-only GarageClusters that use `connectTo` to reach it) must itself report every storage node connected in its own `GetClusterHealth` answer. Garage health is per process, and a survivor can take 30 to 60 seconds to redial a restarted peer.
 
 Backend volume attributes follow a different rule from claim shape. A claim's storage class, selector, and access modes are fixed for the life of the identity, and arbitrary `volumeClaimTemplateSpec` stays unsupported because a free-form claim spec could silently change any of them. `volumeAttributesClassName` is the supported route for tuning an existing volume: Kubernetes modifies the backend volume in place (IOPS, throughput) with no data movement by the operator, so the operator patches it on the bound claim without scaling, draining, or touching the layout. A modification can briefly degrade I/O on that node. Auto mode applies a change to every node together; in Manual layout, edit one `GarageNode` at a time to roll it across nodes.
 

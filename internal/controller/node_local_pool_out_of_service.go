@@ -250,7 +250,15 @@ func (r *GarageClusterReconciler) requireLiveNodeLocalServiceHoldHealth(
 	if err != nil {
 		return fmt.Errorf("creating Garage Admin client before node-local service hold: %w", err)
 	}
-	return requireLiveStorageDrainHealth(ctx, garageClient, r.clusterHealthGetter)
+	if err := requireLiveStorageDrainHealth(ctx, garageClient, r.clusterHealthGetter); err != nil {
+		return err
+	}
+	// Stopping this process is safe only if every other process, gateways
+	// included, already sees every storage node itself (#733).
+	if err := r.requireGaragePeerMeshConnected(ctx, cluster); err != nil {
+		return fmt.Errorf("%w: every Garage process must see every storage node before a node-local service hold: %v", errLayoutMutationPending, err)
+	}
+	return nil
 }
 
 func nodeLocalServiceHoldTarget(cluster *garagev1beta2.GarageCluster) (poolName, nodeName string, ok bool) {

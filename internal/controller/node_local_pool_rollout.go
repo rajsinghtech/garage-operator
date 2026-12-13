@@ -383,6 +383,13 @@ func (r *GarageClusterReconciler) reconcileNodeLocalPoolRollout(
 	if !identityUp {
 		return false, fmt.Sprintf("refusing to roll managed pod %s: Garage identity %s is not live with a committed role", candidate.pod.Name, shortID(candidate.node.Status.NodeID)), nil
 	}
+	// The health above is one process's view. Before stopping another
+	// identity, every surviving process (storage and gateway) must itself hold
+	// a connection to every storage node, otherwise the ones that have not yet
+	// redialed the previous replacement drop below quorum (#733).
+	if err := garageState.peerMesh.require(); err != nil {
+		return false, fmt.Sprintf("refusing to roll managed pod %s until every Garage process reconnects to every storage node: %v", candidate.pod.Name, err), nil
+	}
 	target := "GarageNode " + candidate.garageNodeName
 	if candidate.nodeLocalPoolName != "" {
 		target = fmt.Sprintf("node-local pool %s on Kubernetes Node %s", candidate.nodeLocalPoolName, candidate.nodeName)
@@ -509,7 +516,10 @@ func (r *GarageClusterReconciler) getNodeLocalPoolRolloutGarageState(
 	if err != nil {
 		return nil, fmt.Errorf("reading Garage cluster status: %w", err)
 	}
-	return &nodeLocalPoolRolloutGarageState{history: history, health: health, status: status}, nil
+	return &nodeLocalPoolRolloutGarageState{
+		history: history, health: health, status: status,
+		peerMesh: r.observeGaragePeerMesh(ctx, cluster),
+	}, nil
 }
 
 // recoverNodeLocalPoolRolloutExclusion re-establishes the durable boundary after an

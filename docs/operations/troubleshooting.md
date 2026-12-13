@@ -22,6 +22,7 @@ Check the most specific condition:
 | `StorageTopologyReady=False` | Member joining, draining, or waiting for an older layout | Wait for the named member/layout version; do not start another topology edit |
 | `StorageScaleDownBlocked=True` | Scale-down would violate `replication.factor` | Add capacity or lower factor through the documented migration, not a forced delete |
 | `StorageRolloutReady=False` | One identity-bearing Pod is in an OnDelete handoff | Inspect `status.storageRollout` and exact Pod/PVC UIDs |
+| `StorageRolloutReady=False` saying a Pod `does not yet see every storage node` | The rollout is waiting for that storage or gateway Pod to redial a restarted peer before stopping the next one | Usually clears within a minute. If it does not, check RPC reachability from that Pod (`garage status` inside it) |
 | `QuorumAtRisk=True` | One or more partitions lack write quorum | Restore reachable storage nodes or follow Garage recovery; do not edit layout casually |
 | `MetadataHealthy=False` | A node's metadata workers keep failing, usually a corrupt metadata DB. It does not change `Ready`, because the other nodes still serve S3 | See [A node has a corrupt metadata DB](#a-node-has-a-corrupt-metadata-db) |
 | `DiscoveryCompatible=False` | A running Garage is v2.3.0 or v2.4.0, which panic at start when `spec.discovery` is configured | Set `spec.image` to v2.4.1 or newer, or disable `spec.discovery`; check `kubectl logs <pod> --previous` for a rustls `CryptoProvider` panic |

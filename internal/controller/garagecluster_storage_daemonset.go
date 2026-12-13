@@ -102,6 +102,10 @@ type nodeLocalPoolRolloutGarageState struct {
 	history *garage.LayoutHistoryResponse
 	health  *garage.ClusterHealth
 	status  *garage.ClusterStatus
+	// peerMesh is every live Garage process's own health view (#733). The
+	// single health answer above comes from whichever process the Admin
+	// Service selected and cannot prove that the others have redialed.
+	peerMesh *garagePeerMeshObservation
 }
 
 // nodeLocalPoolRolloutRecord is the status transaction owned by the single

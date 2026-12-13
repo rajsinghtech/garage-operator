@@ -2087,6 +2087,13 @@ func healthyNodeLocalPoolRolloutState(nodeIDs ...string) *nodeLocalPoolRolloutGa
 			Partitions: 256, PartitionsQuorum: 256, PartitionsAllOK: 256,
 		},
 		status: &garage.ClusterStatus{Nodes: nodes},
+		peerMesh: &garagePeerMeshObservation{views: []garagePeerView{{
+			pod: types.NamespacedName{Name: "peer-view"},
+			health: &garage.ClusterHealth{
+				Status: healthStatusHealthy, StorageNodes: len(nodeIDs), StorageNodesUp: len(nodeIDs),
+				Partitions: 256, PartitionsQuorum: 256, PartitionsAllOK: 256,
+			},
+		}}},
 	}
 }
 

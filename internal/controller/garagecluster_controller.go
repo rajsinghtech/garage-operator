@@ -137,6 +137,9 @@ type GarageClusterReconciler struct {
 	// nodeLocalPoolRolloutStateGetter is a test seam for the live Garage evidence
 	// required before an OnDelete node-local-pool rollout stops one identity.
 	nodeLocalPoolRolloutStateGetter func(context.Context, *garagev1beta2.GarageCluster) (*nodeLocalPoolRolloutGarageState, error)
+	// garagePeerHealthGetter is a test seam for reading one exact Pod's own
+	// GetClusterHealth view before a deliberate process stop (#733).
+	garagePeerHealthGetter func(context.Context, *corev1.Pod) (*garage.ClusterHealth, error)
 	// Test seams for the upstream object-block migration barrier. Production
 	// reads workers from every current storage node, launches exact Blocks repair
 	// transactions, and uses the RPC-derived default quiet period.
