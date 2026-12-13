@@ -687,20 +687,20 @@ func (r *GarageClusterReconciler) requireOperatorTokenBootstrapLayout(
 		if err != nil {
 			return err
 		}
+		// GetNodeInfo(node=self) is the authoritative identity of the exact
+		// process behind this Pod (upstream src/api/admin/api_server.rs:324,
+		// src/api/admin/node.rs:31-32). The isUp/lastSeenSecsAgo=null shape in
+		// GetClusterStatus is also produced by a freshly connected peer that has
+		// not answered a ping yet (src/net/peering.rs:71-91,462-466), so it could
+		// return a sibling's ID here.
 		probeCtx, cancel := context.WithTimeout(ctx, operatorAdminTokenVerificationTimout)
-		status, err := podClient.GetClusterStatus(probeCtx)
+		self, err := podClient.GetSelfNodeInfo(probeCtx)
 		cancel()
 		if err != nil {
 			return fmt.Errorf("discovering exact self identity for Pod %s/%s: %w", pods[i].Namespace, pods[i].Name, err)
 		}
-		selfID, ok := findSelfNode(status.Nodes)
-		if !ok {
-			if byIP, found := findNodeByIPs(status.Nodes, []string{pods[i].Status.PodIP}); found {
-				selfID, ok = byIP, true
-			}
-		}
-		selfID = canonicalGarageNodeID(selfID)
-		if !ok || selfID == "" {
+		selfID := canonicalGarageNodeID(self.NodeID)
+		if selfID == "" {
 			return fmt.Errorf("could not prove self identity for Pod %s/%s before operator token creation", pods[i].Namespace, pods[i].Name)
 		}
 		if previous, duplicate := seenSelf[selfID]; duplicate {

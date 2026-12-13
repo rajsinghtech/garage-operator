@@ -79,6 +79,11 @@ func TestConnectNodesAnnotationIsDispatchedDuringRolloutGuard(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(garage.ClusterStatus{Nodes: []garage.NodeInfo{{
 				ID: testTerminalNodeID, IsUp: true,
 			}}})
+		case testGetNodeInfoPath:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				testHTTPSuccessKey: map[string]any{testTerminalNodeID: map[string]any{testNodeIDJSONKey: testTerminalNodeID}},
+				testHTTPErrorKey:   map[string]string{},
+			})
 		case "/v2/GetClusterHealth":
 			_ = json.NewEncoder(w).Encode(garage.ClusterHealth{Status: healthStatusHealthy})
 		case "/v2/ConnectClusterNodes":

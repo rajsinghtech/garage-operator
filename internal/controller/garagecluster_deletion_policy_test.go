@@ -430,11 +430,14 @@ func TestCollectLiveEdgeGatewayNodeIDsUsesExactOwnedPod(t *testing.T) {
 	const nodeID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path != pathGetClusterStatus {
+		if r.URL.Path != testGetNodeInfoPath || r.URL.Query().Get("node") != "self" {
 			http.NotFound(w, r)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(garage.ClusterStatus{Nodes: []garage.NodeInfo{{ID: nodeID, IsUp: true}}})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			testHTTPSuccessKey: map[string]any{nodeID: map[string]any{testNodeIDJSONKey: nodeID}},
+			testHTTPErrorKey:   map[string]string{},
+		})
 	}))
 	defer server.Close()
 	adminPort := int32(server.Listener.Addr().(*net.TCPAddr).Port)

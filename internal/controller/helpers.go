@@ -74,19 +74,6 @@ func findNodeByIPs(nodes []garage.NodeInfo, podIPs []string) (string, bool) {
 	return "", false
 }
 
-// findSelfNode finds the local node in a cluster status response obtained directly from
-// the pod's own admin API. Garage sets PeerConnState::Ourself for the local node, which
-// serialises as isUp=true with lastSeenSecsAgo absent (nil) — a combination that is
-// unique to the self-entry and holds regardless of whether rpc_public_addr is configured.
-func findSelfNode(nodes []garage.NodeInfo) (string, bool) {
-	for _, n := range nodes {
-		if n.IsUp && n.LastSeenSecsAgo == nil {
-			return n.ID, true
-		}
-	}
-	return "", false
-}
-
 func adminEndpoint(ip string, port int32) string {
 	return "http://" + net.JoinHostPort(ip, strconv.Itoa(int(port)))
 }

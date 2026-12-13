@@ -369,6 +369,9 @@ func (r *GarageClusterReconciler) reconcileGarageCluster(ctx context.Context, re
 	// if Garage rejects Apply or a source disappears.
 	if cluster.Annotations[garagev1beta1.AnnotationDrain] == annotationTrue {
 		prepared, err := r.prepareGarageClusterDrain(ctx, cluster)
+		if !prepared {
+			r.repairLocalStoragePeerMesh(ctx, cluster, "GarageCluster drain")
+		}
 		if err != nil {
 			if stderrors.Is(err, errLayoutMutationPending) || stderrors.Is(err, errLayoutRoleDraining) ||
 				stderrors.Is(err, errUnsafeLayoutRoleRemoval) {
@@ -391,6 +394,10 @@ func (r *GarageClusterReconciler) reconcileGarageCluster(ctx context.Context, re
 		return ctrl.Result{}, err
 	}
 	if storageDrainBlocked {
+		// The drain actor waits for every storage node and partition to be
+		// healthy, which needs a full RPC mesh. Keep the connect-only nudge
+		// running while ordinary reconciliation is frozen.
+		r.repairLocalStoragePeerMesh(ctx, cluster, "storage drain")
 		return ctrl.Result{RequeueAfter: RequeueAfterShort}, nil
 	}
 	legacyEnvironmentMigration := legacyEnvironmentMigrationState{}
@@ -432,6 +439,7 @@ func (r *GarageClusterReconciler) reconcileGarageCluster(ctx context.Context, re
 				// layout change.
 				r.tryProcessConnectNodesAnnotationDuringGuard(ctx, cluster)
 				r.reconcileFederationConnections(ctx, cluster)
+				r.repairLocalStoragePeerMesh(ctx, cluster, "storage rollout")
 				return r.updateStatusAfterStorageRolloutContention(ctx, cluster, err)
 			}
 			return r.updateStatus(ctx, cluster, PhaseFailed, fmt.Errorf("rolling forward failed storage workload: %w", err))
@@ -668,11 +676,13 @@ func (r *GarageClusterReconciler) reconcileGarageCluster(ctx context.Context, re
 	if err := r.reconcileNodeLocalPools(ctx, cluster, nodeLocalPoolConfigHashes); err != nil {
 		if stderrors.Is(err, errLayoutMutationPending) {
 			r.tryProcessConnectNodesAnnotationDuringGuard(ctx, cluster)
+			r.repairLocalStoragePeerMesh(ctx, cluster, "node-local pool layout operation")
 			return r.updateStatusAfterNodeLocalPoolContention(ctx, cluster, err)
 		}
 		return r.updateStatus(ctx, cluster, PhaseFailed, err)
 	}
 	if storageDrainConditionActive(cluster) {
+		r.repairLocalStoragePeerMesh(ctx, cluster, "storage drain")
 		return ctrl.Result{RequeueAfter: RequeueAfterShort}, nil
 	}
 
@@ -924,6 +934,33 @@ func clusterControllerOwnsBootstrap(cluster *garagev1beta2.GarageCluster) bool {
 
 func garageNodesOwnStorageLayout(cluster *garagev1beta2.GarageCluster) bool {
 	return cluster != nil && (cluster.HasStorageTier() || cluster.HasNodeLocalPools())
+}
+
+// repairLocalStoragePeerMesh runs the connect-only half of bootstrapCluster
+// while a rollout, drain or layout wait returns before the ordinary bootstrap
+// call. Those waits require Garage to report every storage node and partition
+// healthy, and Garage health is per node (src/rpc/system.rs:458-471). Garage
+// itself stops redialing a peer after CONN_MAX_RETRIES failed attempts
+// (src/net/peering.rs:24-25,574) and only resumes when it learns a new address
+// (src/net/peering.rs:96-118); peers that advertise a stable rpc_public_addr
+// never produce one. ConnectClusterNodes dials directly and marks the peer
+// Connected on success (src/rpc/system.rs:430-443, src/net/peering.rs:622-650),
+// so without this nudge such a wait can never be satisfied.
+//
+// For GarageNode-owned storage topologies bootstrapCluster returns right after
+// the reconnect step, so this never writes the layout.
+func (r *GarageClusterReconciler) repairLocalStoragePeerMesh(
+	ctx context.Context,
+	cluster *garagev1beta2.GarageCluster,
+	waitingFor string,
+) {
+	if !clusterControllerOwnsBootstrap(cluster) || !garageNodesOwnStorageLayout(cluster) {
+		return
+	}
+	if err := r.bootstrapCluster(ctx, cluster); err != nil {
+		logf.FromContext(ctx).V(1).Info("Local storage peers are not connected yet",
+			"waitingFor", waitingFor, "error", err)
+	}
 }
 
 // rehydrateLayoutOwnerRollout closes the manager-restart ordering gap for an
@@ -5225,7 +5262,20 @@ func getWebPort(cluster *garagev1beta2.GarageCluster) int32 {
 	return port
 }
 
-// discoverNodes discovers Garage node IDs from running pods
+// discoverNodes discovers the Garage node ID of each running pod.
+//
+// The identity comes from GetNodeInfo(node=self) on the exact Pod's Admin
+// endpoint (upstream src/api/admin/api_server.rs:324 resolves "self" to the
+// local node, and src/api/admin/node.rs:31-32 answers with
+// hex(garage.system.id)). The previous heuristic read GetClusterStatus and
+// picked the single entry with isUp=true and lastSeenSecsAgo=null. That entry
+// is not unique: a freshly connected peer has last_seen=None until its first
+// ping succeeds (src/net/peering.rs:71-91,462-466 and src/rpc/system.rs:417-419),
+// and for node-local pools the "Ourself" address is rpc_public_addr
+// (src/rpc/system.rs:412), a per-node Service rather than the Pod IP, so the
+// IP fallback could not break the tie either. An unidentified Pod was dropped
+// from the reconnect mesh, so connectNodes never repaired a peer link that
+// Garage had abandoned after CONN_MAX_RETRIES (src/net/peering.rs:24-25,574).
 func discoverNodes(ctx context.Context, pods []corev1.Pod, adminToken string, adminPort int32) []bootstrapNodeInfo {
 	log := logf.FromContext(ctx)
 	nodes := make([]bootstrapNodeInfo, 0, len(pods))
@@ -5237,69 +5287,15 @@ func discoverNodes(ctx context.Context, pods []corev1.Pod, adminToken string, ad
 		// Bound each probe so one hung pod can't pin the single-worker reconciler
 		// for the full 90s client timeout (mirrors connectToRemoteCluster).
 		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		status, err := garageClient.GetClusterStatus(cctx)
+		self, err := garageClient.GetSelfNodeInfo(cctx)
 		cancel()
 		if err != nil {
-			log.V(1).Info("Failed to get status from pod", "pod", pod.Name, "error", err)
-			continue
-		}
-
-		log.V(1).Info("Got cluster status from pod", "pod", pod.Name, "nodeCount", len(status.Nodes))
-
-		// Find the local node (the one running on this pod).
-		// Garage's peering layer marks the local node as PeerConnState::Ourself, which
-		// means isUp=true but lastSeenSecsAgo=nil (the node never pings itself).
-		// Connected remote peers always have lastSeenSecsAgo set to a value.
-		// This is the only reliable identification method in federated clusters where:
-		// - IP matching fails due to rpc_public_addr (Tailscale VIP != pod ClusterIP)
-		// - IP matching fails due to gossip address pollution (remote nodes show local IPs)
-		// - Hostname matching is ambiguous (all pods are named "garage-0")
-		var foundNode *garage.NodeInfo
-		var ipFallback *garage.NodeInfo
-		var ourselfCandidates int
-		for i := range status.Nodes {
-			node := &status.Nodes[i]
-			log.V(1).Info("Checking node", "nodeId", node.ID, "isUp", node.IsUp, "hasAddress", node.Address != nil, "addr", node.Address, "lastSeenSecsAgo", node.LastSeenSecsAgo)
-
-			if !node.IsUp {
-				continue
-			}
-			// The local node (PeerConnState::Ourself) is always up but never pinged.
-			// In freshly started clusters, newly connected peers may also briefly have
-			// lastSeenSecsAgo=nil before their first ping completes, so we count matches
-			// and only use this method when unambiguous.
-			if node.LastSeenSecsAgo == nil {
-				ourselfCandidates++
-				foundNode = node
-			}
-			// Track IP match as fallback
-			if ipFallback == nil && node.Address != nil {
-				nodeIP := *node.Address
-				if colonIdx := strings.LastIndex(nodeIP, ":"); colonIdx > 0 {
-					nodeIP = nodeIP[:colonIdx]
-				}
-				if nodeIP == pod.Status.PodIP {
-					ipFallback = node
-				}
-			}
-		}
-		// If multiple nodes match Ourself heuristic (pre-first-ping window),
-		// prefer IP fallback which is reliable before gossip pollution accumulates
-		if ourselfCandidates != 1 {
-			foundNode = nil
-		}
-		if foundNode == nil && ipFallback != nil {
-			foundNode = ipFallback
-			log.V(1).Info("Matched node by IP fallback", "nodeId", foundNode.ID, "podIP", pod.Status.PodIP)
-		}
-
-		if foundNode == nil {
-			log.V(1).Info("Pod not yet matched to any node, will retry on next reconciliation", "pod", pod.Name, "podIP", pod.Status.PodIP)
+			log.V(1).Info("Failed to get self identity from pod, will retry on next reconciliation", "pod", pod.Name, "error", err)
 			continue
 		}
 
 		nodes = append(nodes, bootstrapNodeInfo{
-			id:         foundNode.ID,
+			id:         self.NodeID,
 			podIP:      pod.Status.PodIP,
 			podName:    pod.Name,
 			adminToken: adminToken,

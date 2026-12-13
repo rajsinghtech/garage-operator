@@ -6623,13 +6623,25 @@ spec:
 		}, 20*time.Minute, 10*time.Second).Should(Succeed())
 
 		By("verifying the pool lifecycle condition is converged")
+		// Adding the Manual node published a new layout version. The operator
+		// keeps NodeLocalPoolsReady=False/WaitingForLayoutSync until Garage
+		// moves the previous version to old_versions, which needs every node in
+		// the new version to finish a full sync of every table
+		// (src/rpc/layout/history.rs:80-110, src/table/sync.rs:537-575). A
+		// failed partition sync is retried with up to ~58s of backoff
+		// (src/util/background/worker.rs:191-205), so a fixed 2-minute bound
+		// flaked on main and PRs. Wait for that barrier like the rejoin spec
+		// does, but fail fast on any other reason.
 		Eventually(func(g Gomega) {
 			cmd := exec.Command("kubectl", "get", "garagecluster", clusterName, "-n", testNamespace,
 				"-o", `jsonpath={.status.conditions[?(@.type=="NodeLocalPoolsReady")].status}/{.status.conditions[?(@.type=="NodeLocalPoolsReady")].reason}`)
 			output, err := utils.Run(cmd)
 			g.Expect(err).NotTo(HaveOccurred())
+			if output != "True/Converged" && output != "False/WaitingForLayoutSync" {
+				StopTrying(fmt.Sprintf("NodeLocalPoolsReady left the layout-sync wait with %q", output)).Now()
+			}
 			g.Expect(output).To(Equal("True/Converged"))
-		}, 2*time.Minute, 5*time.Second).Should(Succeed())
+		}, 20*time.Minute, 10*time.Second).Should(Succeed())
 
 		for _, garageNodeName := range garageNodeNames {
 			cmd := exec.Command("kubectl", "get", "garagenode", garageNodeName, "-n", testNamespace,
@@ -6834,6 +6846,10 @@ spec:
 		}, 20*time.Minute, 10*time.Second).Should(Succeed())
 
 		By("proving both independently managed topology conditions converge")
+		// Both conditions hold WaitingForLayoutSync until Garage retires the
+		// previous layout version after a full table sync on every node
+		// (src/rpc/layout/history.rs:80-110, src/table/sync.rs:537-575), the
+		// same barrier the pool-capacity and rejoin specs wait on.
 		Eventually(func(g Gomega) {
 			cmd := exec.Command("kubectl", "get", "garagecluster", managedTopologyClusterName,
 				"-n", testNamespace,
@@ -6841,7 +6857,7 @@ spec:
 			output, err := utils.Run(cmd)
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(output).To(Equal("True/Converged/True/Converged/3"))
-		}, 5*time.Minute, 5*time.Second).Should(Succeed())
+		}, 20*time.Minute, 10*time.Second).Should(Succeed())
 
 		By("proving Scale targets only the one-member default group in the mixed 1+2 topology")
 		Eventually(func(g Gomega) {
