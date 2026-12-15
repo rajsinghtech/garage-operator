@@ -3787,9 +3787,15 @@ func (r *GarageNodeReconciler) garageNodeStagingIntent(
 			!node.DeletionTimestamp.IsZero() {
 			continue
 		}
-		id := node.Status.NodeID
+		// Garage emits lowercase hex node IDs (hex::encode, Garage v2.6.0
+		// src/api/admin/layout.rs:29-63) but hex::decode accepts either case on
+		// input (:187), and a spec.nodeId admitted before the defaulter
+		// canonicalized it (or with the webhook disabled) may still be
+		// uppercase. Key by the canonical ID like every other GarageNode
+		// identity reader.
+		id := canonicalGarageNodeID(node.Status.NodeID)
 		if id == "" {
-			id = node.Spec.NodeID
+			id = canonicalGarageNodeID(node.Spec.NodeID)
 		}
 		if id != "" {
 			byID[id] = node
@@ -3820,7 +3826,7 @@ func (r *GarageNodeReconciler) garageNodeStagingIntent(
 		if staged.ID == desired.ID {
 			continue
 		}
-		node := byID[staged.ID]
+		node := byID[canonicalGarageNodeID(staged.ID)]
 		// Bootstrap only (no layout committed yet), and only for a node that is
 		// a live peer in this Garage's RPC mesh, which requires the shared RPC
 		// secret: a role staged through the Admin API for an arbitrary ID never

@@ -8533,40 +8533,48 @@ func handleConnectNodesWithClient(ctx context.Context, garageClient *garage.Clie
 // force-syncs all lagging trackers, so administrators must assess the complete
 // layout and not only the node that prompted recovery.
 func (r *GarageClusterReconciler) handleSkipDeadNodes(ctx context.Context, cluster *garagev1beta2.GarageCluster) error {
-	log := logf.FromContext(ctx)
-
 	garageClient, err := GetGarageClient(ctx, r.Client, cluster, r.ClusterDomain)
 	if err != nil {
 		return fmt.Errorf("resolving Garage Admin client for explicit skip-dead-nodes recovery: %w", err)
 	}
 
+	allowMissingData := cluster.Annotations[garagev1beta1.AnnotationAllowMissingData] == annotationTrue
 	return runResolvedExplicitDeadNodeRecoveryMutation(ctx, r.safetyReader(), r.layoutMutationCoordinator(), cluster, func() error {
-		// Get the version only after exclusivity is held. A Stage/Apply racing this
-		// read could otherwise make skip target the wrong history version.
-		layout, err := garageClient.GetClusterLayout(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to get cluster layout: %w", err)
-		}
-
-		allowMissingData := false
-		if val, ok := cluster.Annotations[garagev1beta1.AnnotationAllowMissingData]; ok && val == annotationTrue {
-			allowMissingData = true
-			log.Info("Explicit allow-missing-data is set; Garage may force-sync every lagging tracker in this layout version")
-		}
-		result, err := garageClient.ClusterLayoutSkipDeadNodes(ctx, garage.SkipDeadNodesRequest{
-			Version: layout.Version, AllowMissingData: allowMissingData,
-		})
-		if err != nil {
-			if garage.IsBadRequest(err) {
-				log.Info("Skip-dead-nodes: no draining versions to process (single layout version)")
-				return nil
-			}
-			return fmt.Errorf("failed to skip dead nodes: %w", err)
-		}
-		log.Info("Explicit cluster-wide skip-dead-nodes recovery completed",
-			"ackUpdated", len(result.AckUpdated), "syncUpdated", len(result.SyncUpdated), "version", layout.Version)
-		return nil
+		return skipDeadNodesAtCurrentVersion(ctx, garageClient, allowMissingData)
 	})
+}
+
+// skipDeadNodesAtCurrentVersion runs ClusterLayoutSkipDeadNodes against the
+// current layout version. Callers must hold layout exclusivity: the version is
+// read here so a racing Stage/Apply cannot make skip target the wrong history
+// version.
+func skipDeadNodesAtCurrentVersion(ctx context.Context, garageClient *garage.Client, allowMissingData bool) error {
+	log := logf.FromContext(ctx)
+	layout, err := garageClient.GetClusterLayout(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to get cluster layout: %w", err)
+	}
+	if allowMissingData {
+		log.Info("Explicit allow-missing-data is set; Garage may force-sync every lagging tracker in this layout version")
+	}
+	result, err := garageClient.ClusterLayoutSkipDeadNodes(ctx, garage.SkipDeadNodesRequest{
+		Version: layout.Version, AllowMissingData: allowMissingData,
+	})
+	if err != nil {
+		// Only the single-live-version 400 is a no-op (Garage v2.6.0
+		// src/api/admin/layout.rs:331-335). Any other 400, such as a version
+		// the serving node does not hold as live (:337-346), must fail so the
+		// one-shot annotation stays and the request is retried instead of being
+		// reported as done.
+		if garage.IsSingleLiveLayoutVersion(err) {
+			log.Info("Skip-dead-nodes: no draining versions to process (single layout version)")
+			return nil
+		}
+		return fmt.Errorf("failed to skip dead nodes: %w", err)
+	}
+	log.Info("Explicit cluster-wide skip-dead-nodes recovery completed",
+		"ackUpdated", len(result.AckUpdated), "syncUpdated", len(result.SyncUpdated), "version", layout.Version)
+	return nil
 }
 
 // SetupWithManager sets up the controller with the Manager.
