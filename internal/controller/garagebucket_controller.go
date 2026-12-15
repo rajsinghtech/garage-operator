@@ -20,6 +20,7 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
+	"math"
 	"net"
 	"slices"
 	"sort"
@@ -1774,26 +1775,7 @@ func (r *GarageBucketReconciler) updateStatusFromGarage(ctx context.Context, buc
 	}
 
 	// Update quota usage status
-	bucket.Status.QuotaUsage = &garagev1beta1.QuotaUsageStatus{
-		SizeBytes:   garageBucket.Bytes,
-		ObjectCount: garageBucket.Objects,
-	}
-	if garageBucket.Quotas != nil {
-		if garageBucket.Quotas.MaxSize != nil {
-			bucket.Status.QuotaUsage.SizeLimit = int64(*garageBucket.Quotas.MaxSize)
-			if *garageBucket.Quotas.MaxSize > 0 {
-				// Use float64 to avoid int64 overflow with large bucket sizes
-				bucket.Status.QuotaUsage.SizePercent = int32(float64(garageBucket.Bytes) / float64(*garageBucket.Quotas.MaxSize) * 100)
-			}
-		}
-		if garageBucket.Quotas.MaxObjects != nil {
-			bucket.Status.QuotaUsage.ObjectLimit = int64(*garageBucket.Quotas.MaxObjects)
-			if *garageBucket.Quotas.MaxObjects > 0 {
-				// Use float64 to avoid int64 overflow with large object counts
-				bucket.Status.QuotaUsage.ObjectPercent = int32(float64(garageBucket.Objects) / float64(*garageBucket.Quotas.MaxObjects) * 100)
-			}
-		}
-	}
+	bucket.Status.QuotaUsage = projectBucketQuotaUsage(garageBucket)
 	updateBucketQuotaMetrics(bucket)
 
 	bucket.Status.GlobalAlias = observedBucketGlobalAlias(bucket, garageBucket.GlobalAliases)
@@ -2247,4 +2229,53 @@ func (r *GarageBucketReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		}
 	}
 	return bldr.Complete(r)
+}
+
+// projectBucketQuotaUsage maps Garage's quota and usage counters onto status.
+//
+// Garage quotas are u64 (ApiBucketQuotas, Garage v2.6.0
+// src/api/admin/api.rs:980-986) and UpdateBucket stores a new quota without
+// comparing it to current usage (src/api/admin/bucket.rs:383-388); the limit is
+// only enforced on later writes (src/api/s3/put.rs:343-400). So usage can sit
+// far above the limit, and a limit set by another client can exceed int64.
+// Saturate instead of letting the int64/int32 conversions wrap negative, which
+// also feeds the quota metrics.
+func projectBucketQuotaUsage(garageBucket *garage.Bucket) *garagev1beta1.QuotaUsageStatus {
+	usage := &garagev1beta1.QuotaUsageStatus{
+		SizeBytes:   garageBucket.Bytes,
+		ObjectCount: garageBucket.Objects,
+	}
+	if garageBucket.Quotas == nil {
+		return usage
+	}
+	if limit := garageBucket.Quotas.MaxSize; limit != nil {
+		usage.SizeLimit = saturatingInt64(*limit)
+		usage.SizePercent = quotaPercent(garageBucket.Bytes, *limit)
+	}
+	if limit := garageBucket.Quotas.MaxObjects; limit != nil {
+		usage.ObjectLimit = saturatingInt64(*limit)
+		usage.ObjectPercent = quotaPercent(garageBucket.Objects, *limit)
+	}
+	return usage
+}
+
+func saturatingInt64(v uint64) int64 {
+	if v > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(v)
+}
+
+// quotaPercent returns used/limit as a whole percentage, clamped to the int32
+// status field. A zero limit reports 0, as before.
+func quotaPercent(used int64, limit uint64) int32 {
+	if limit == 0 || used <= 0 {
+		return 0
+	}
+	// float64 avoids int64 overflow with large sizes and counts.
+	percent := float64(used) / float64(limit) * 100
+	if percent >= math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int32(percent)
 }
