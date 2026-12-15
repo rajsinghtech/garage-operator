@@ -178,6 +178,16 @@ func IsReplicationConstraint(err error) bool {
 	return false
 }
 
+// IsSingleLiveLayoutVersion reports Garage's 400 answer to
+// ClusterLayoutSkipDeadNodes when only one layout version is live, the one
+// 400 that means "nothing to skip". The same endpoint also answers 400 for a
+// version outside min_stored+1..=current (Garage v2.6.0
+// src/api/admin/layout.rs:331-335 vs :337-346), so callers must not treat
+// every bad request as a no-op.
+func IsSingleLiveLayoutVersion(err error) bool {
+	return IsBadRequest(err) && strings.Contains(err.Error(), "only one live cluster layout version")
+}
+
 // IsMetadataDecodeError returns true if the error is a Garage internal error
 // indicating table entry deserialization failure ("Unable to decode entry of key").
 // This surfaces when key_table entries written by an older Garage version cannot

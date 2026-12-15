@@ -56,7 +56,7 @@ var layoutWriteCallAllowList = map[string]string{
 	"internal/controller/garagecluster_controller.go:addRemoteNodesToLayoutLocked->UpdateClusterLayoutWithParams":        "connectToRemoteClusterWithLayout skips the remote role import on a Follower",
 	"internal/controller/garagecluster_controller.go:removeNodesFromLayoutLocked->UpdateClusterLayout":                   "returns AwaitingLayoutWriter/PendingRoleRemoval; finalizer held",
 	"internal/controller/garagecluster_controller.go:handleOperationalAnnotations->RevertClusterLayout":                  "revert-layout is consumed with a LayoutWriteBlocked event before this runs",
-	"internal/controller/garagecluster_controller.go:handleSkipDeadNodes->ClusterLayoutSkipDeadNodes":                    "skip-dead-nodes is consumed with a LayoutWriteBlocked event before this runs",
+	"internal/controller/garagecluster_controller.go:skipDeadNodesAtCurrentVersion->ClusterLayoutSkipDeadNodes":          "skip-dead-nodes is consumed with a LayoutWriteBlocked event before this runs",
 	"internal/controller/garagecluster_factor_migration.go:fmRebuildLayout->UpdateClusterLayout":                         "Reconcile does not advance a factor migration on a Follower",
 	"internal/controller/garagecluster_gateway.go:reconcileGatewayTombstones->UpdateClusterLayout":                       "autoApply is treated as off; tombstones are only recorded",
 	"internal/controller/garagenode_controller.go:reconcileNodeWithLayoutLock->UpdateClusterLayout":                      "returns AwaitingLayoutWriter/NodesWithoutRole",
