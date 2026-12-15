@@ -2630,7 +2630,123 @@ func (r *GarageNodeReconciler) buildNodeVolumesAndMountsForConfig(
 	volumes = append(volumes, credentialVolumes...)
 	volumeMounts = append(volumeMounts, credentialMounts...)
 
+	volumes = applyNodeStorageSubPaths(node, volumes, volumeMounts)
+
 	return volumes, volumeMounts
+}
+
+// nodeStorageVolumeBinding is the existingClaim and subPath one rendered
+// storage volume name resolves to.
+type nodeStorageVolumeBinding struct {
+	claim   string
+	subPath string
+}
+
+// nodeStorageVolumeBindings maps each rendered storage volume name (metadata,
+// data, data-<i>) to its existingClaim and subPath. Gateway data is always an
+// EmptyDir, and operator-created PVCs and EmptyDir volumes never carry a
+// subPath (admission requires existingClaim), so they map to an empty binding.
+func nodeStorageVolumeBindings(node *garagev1beta1.GarageNode) map[string]nodeStorageVolumeBinding {
+	out := map[string]nodeStorageVolumeBinding{}
+	if node == nil || node.Spec.Storage == nil {
+		return out
+	}
+	bind := func(name string, volume *garagev1beta1.NodeVolumeConfig) {
+		if volume == nil || volume.ExistingClaim == "" {
+			return
+		}
+		out[name] = nodeStorageVolumeBinding{claim: volume.ExistingClaim, subPath: volume.SubPath}
+	}
+	bind(metadataVolName, node.Spec.Storage.Metadata)
+	if node.Spec.Gateway {
+		return out
+	}
+	if nodeHasMultiHDD(node) {
+		for i := range node.Spec.Storage.DataPaths {
+			bind(nodeMultiHDDDataVolName(i), &node.Spec.Storage.DataPaths[i])
+		}
+		return out
+	}
+	bind(dataVolName, node.Spec.Storage.Data)
+	return out
+}
+
+// applyNodeStorageSubPaths renders spec.storage.*.subPath onto the Garage
+// container mounts and declares a shared existingClaim only once. The first
+// storage volume that binds a claim keeps its volume name (metadata wins
+// when it binds the claim); later volumes bound to the same claim are dropped and
+// their mounts are rewritten to the kept volume with their own subPath.
+// Kubernetes accepts one Pod volume per name, and a claim declared twice
+// would be mounted twice for no benefit.
+func applyNodeStorageSubPaths(node *garagev1beta1.GarageNode, volumes []corev1.Volume, mounts []corev1.VolumeMount) []corev1.Volume {
+	bindings := nodeStorageVolumeBindings(node)
+	if len(bindings) == 0 {
+		return volumes
+	}
+	// Visit metadata before data so a claim shared with metadata keeps the
+	// metadata volume name, which the factor-migration purge init container
+	// mounts by name.
+	order := make([]int, 0, len(volumes))
+	for i := range volumes {
+		if volumes[i].Name == metadataVolName {
+			order = append(order, i)
+		}
+	}
+	for i := range volumes {
+		if volumes[i].Name != metadataVolName {
+			order = append(order, i)
+		}
+	}
+	claimVolume := map[string]string{}
+	rename := map[string]string{}
+	dropped := map[int]struct{}{}
+	for _, i := range order {
+		volume := volumes[i]
+		binding, isStorage := bindings[volume.Name]
+		if isStorage && volume.PersistentVolumeClaim != nil && binding.claim != "" {
+			if existing, seen := claimVolume[binding.claim]; seen {
+				rename[volume.Name] = existing
+				dropped[i] = struct{}{}
+				continue
+			}
+			claimVolume[binding.claim] = volume.Name
+		}
+	}
+	kept := make([]corev1.Volume, 0, len(volumes)-len(dropped))
+	for i := range volumes {
+		if _, drop := dropped[i]; !drop {
+			kept = append(kept, volumes[i])
+		}
+	}
+	for i := range mounts {
+		binding, isStorage := bindings[mounts[i].Name]
+		if !isStorage {
+			continue
+		}
+		mounts[i].SubPath = binding.subPath
+		if target, renamed := rename[mounts[i].Name]; renamed {
+			mounts[i].Name = target
+		}
+	}
+	return kept
+}
+
+// nodeStorageMountSubPath returns the subPath rendered on the Garage
+// container mount at mountPath, so operator init containers that mount the
+// same directory see the same subdirectory.
+func nodeStorageMountSubPath(podSpec corev1.PodSpec, mountPath string) (string, string, bool) {
+	for i := range podSpec.Containers {
+		if podSpec.Containers[i].Name != defaultAppName {
+			continue
+		}
+		for j := range podSpec.Containers[i].VolumeMounts {
+			mount := podSpec.Containers[i].VolumeMounts[j]
+			if mount.MountPath == mountPath {
+				return mount.Name, mount.SubPath, true
+			}
+		}
+	}
+	return "", "", false
 }
 
 // buildNodeVolumeClaimTemplates returns PVC templates for a GarageNode's StatefulSet.
