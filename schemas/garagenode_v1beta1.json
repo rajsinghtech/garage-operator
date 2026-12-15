@@ -1955,6 +1955,12 @@
                   "description": "StorageClassName for the dynamically provisioned PVC.\nUses the cluster default if not specified.",
                   "type": "string"
                 },
+                "subPath": {
+                  "description": "SubPath mounts a subdirectory of the existingClaim PVC at this volume's\nGarage directory instead of the claim root. It is only valid together\nwith existingClaim. Pointing storage.metadata and storage.data (or\nstorage.dataPaths[] entries) at the same existingClaim with distinct,\nnon-nested subPaths keeps a node's metadata and data on one PVC, so one\nordinary volume snapshot covers both. Every volume that shares a claim\nwith another volume of the same node must set a subPath. The pod then\ndeclares that claim once. Immutable like the rest of the volume source.",
+                  "maxLength": 253,
+                  "pattern": "^[^/.[:space:]][^/[:space:]]*(/[^/.[:space:]][^/[:space:]]*)*$",
+                  "type": "string"
+                },
                 "type": {
                   "description": "Type specifies the volume type. Defaults to PersistentVolumeClaim.\nUse EmptyDir for ephemeral storage (e.g. testing).",
                   "enum": [
@@ -2117,6 +2123,12 @@
                     "description": "StorageClassName for the dynamically provisioned PVC.\nUses the cluster default if not specified.",
                     "type": "string"
                   },
+                  "subPath": {
+                    "description": "SubPath mounts a subdirectory of the existingClaim PVC at this volume's\nGarage directory instead of the claim root. It is only valid together\nwith existingClaim. Pointing storage.metadata and storage.data (or\nstorage.dataPaths[] entries) at the same existingClaim with distinct,\nnon-nested subPaths keeps a node's metadata and data on one PVC, so one\nordinary volume snapshot covers both. Every volume that shares a claim\nwith another volume of the same node must set a subPath. The pod then\ndeclares that claim once. Immutable like the rest of the volume source.",
+                    "maxLength": 253,
+                    "pattern": "^[^/.[:space:]][^/[:space:]]*(/[^/.[:space:]][^/[:space:]]*)*$",
+                    "type": "string"
+                  },
                   "type": {
                     "description": "Type specifies the volume type. Defaults to PersistentVolumeClaim.\nUse EmptyDir for ephemeral storage (e.g. testing).",
                     "enum": [
@@ -2273,6 +2285,12 @@
                 },
                 "storageClassName": {
                   "description": "StorageClassName for the dynamically provisioned PVC.\nUses the cluster default if not specified.",
+                  "type": "string"
+                },
+                "subPath": {
+                  "description": "SubPath mounts a subdirectory of the existingClaim PVC at this volume's\nGarage directory instead of the claim root. It is only valid together\nwith existingClaim. Pointing storage.metadata and storage.data (or\nstorage.dataPaths[] entries) at the same existingClaim with distinct,\nnon-nested subPaths keeps a node's metadata and data on one PVC, so one\nordinary volume snapshot covers both. Every volume that shares a claim\nwith another volume of the same node must set a subPath. The pod then\ndeclares that claim once. Immutable like the rest of the volume source.",
+                  "maxLength": 253,
+                  "pattern": "^[^/.[:space:]][^/[:space:]]*(/[^/.[:space:]][^/[:space:]]*)*$",
                   "type": "string"
                 },
                 "type": {

@@ -49,6 +49,30 @@ storage:
         storageClassName: bulk-hdd
 ```
 
+### Metadata and data on one PVC
+
+A `GarageNode` can keep metadata and data on a single pre-provisioned PVC by pointing both volumes at the same `existingClaim` and giving each a distinct `subPath`:
+
+```yaml
+spec:
+  storage:
+    metadata:
+      existingClaim: garage-node-0
+      subPath: metadata
+    data:
+      existingClaim: garage-node-0
+      subPath: data
+```
+
+The pod mounts `<claim>/metadata` at `/data/metadata` and `<claim>/data` at `/data/data`, and declares the claim only once. Multi-disk nodes can do the same with `storage.dataPaths[]` entries. This lets one ordinary `VolumeSnapshot` of that PVC capture metadata and data together, which is useful when the CSI driver cannot take a `VolumeGroupSnapshot` across separate metadata and data PVCs (see [#348](https://github.com/rajsinghtech/garage-operator/issues/348)). A snapshot is crash-consistent, the same as any volume snapshot of a running database.
+
+Rules:
+
+- `subPath` is only valid together with `existingClaim`, and must be a clean relative path.
+- When two or more volumes of the same node use the same `existingClaim`, every one of them must set a `subPath`, and those subPaths must be distinct and not nested inside each other. Volumes on different claims may reuse the same subPath.
+- `subPath` is part of the volume source and is immutable on an existing `GarageNode`.
+- Garage reports free space per filesystem, so `status.metadataPartition` and `status.dataPartition` show the same numbers for a shared claim, and metadata, metadata snapshots, and data all compete for that one claim's capacity. Size the PVC for all of them.
+
 Garage treats capacities as striping weights; the filesystem enforces actual size. `data` and `dataPaths` are mutually exclusive. Path topology and volume sources are immutable while a live actor exists: scale or drain to zero first, wait for the identity to settle, then make the storage change.
 
 ## Gateway nodes

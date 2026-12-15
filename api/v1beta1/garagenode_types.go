@@ -119,6 +119,19 @@ type NodeVolumeConfig struct {
 	// +optional
 	ExistingClaim string `json:"existingClaim,omitempty"`
 
+	// SubPath mounts a subdirectory of the existingClaim PVC at this volume's
+	// Garage directory instead of the claim root. It is only valid together
+	// with existingClaim. Pointing storage.metadata and storage.data (or
+	// storage.dataPaths[] entries) at the same existingClaim with distinct,
+	// non-nested subPaths keeps a node's metadata and data on one PVC, so one
+	// ordinary volume snapshot covers both. Every volume that shares a claim
+	// with another volume of the same node must set a subPath. The pod then
+	// declares that claim once. Immutable like the rest of the volume source.
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[^/.[:space:]][^/[:space:]]*(/[^/.[:space:]][^/[:space:]]*)*$`
+	// +optional
+	SubPath string `json:"subPath,omitempty"`
+
 	// Size creates a dynamically provisioned PVC with this capacity. For
 	// multi-HDD `storage.dataPaths[]` entries it may also be set alongside
 	// `existingClaim` to declare the capacity advertised to Garage.

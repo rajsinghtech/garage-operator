@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -1769,7 +1770,7 @@ func (r *GarageNode) validateStorage() error {
 		return fmt.Errorf("storage.data or storage.dataPaths is required for storage nodes")
 	}
 
-	return nil
+	return validateSharedExistingClaims(storage)
 }
 
 // ValidateCycleStorageProfile verifies that cycle automation can reproduce a
@@ -1910,6 +1911,9 @@ func validateVolumeSource(vs *NodeVolumeConfig, fieldPath string) error {
 		if vs.VolumeAttributesClassName != nil {
 			return fmt.Errorf("%s: volumeAttributesClassName cannot be used with type=EmptyDir", fieldPath)
 		}
+		if vs.SubPath != "" {
+			return fmt.Errorf("%s: subPath is only valid with existingClaim; operator-created PVCs and EmptyDir volumes are always mounted at their root", fieldPath)
+		}
 		return nil
 	}
 
@@ -1958,5 +1962,82 @@ func validateVolumeSource(vs *NodeVolumeConfig, fieldPath string) error {
 		}
 	}
 
+	if err := validateNodeVolumeSubPath(vs, fieldPath); err != nil {
+		return err
+	}
+
 	return nil
+}
+
+// validateNodeVolumeSubPath restricts subPath to existingClaim volumes and
+// requires a clean relative path. The CRD enforces the same shape, but the
+// webhook keeps a readable error when CRD validation is bypassed or skewed.
+func validateNodeVolumeSubPath(vs *NodeVolumeConfig, fieldPath string) error {
+	if vs.SubPath == "" {
+		return nil
+	}
+	if vs.ExistingClaim == "" {
+		return fmt.Errorf("%s: subPath is only valid with existingClaim; operator-created PVCs and EmptyDir volumes are always mounted at their root", fieldPath)
+	}
+	if !validNodeVolumeSubPath(vs.SubPath) {
+		return fmt.Errorf("%s.subPath %q must be a clean relative path inside the claim (no leading '/', no '.', '..' or empty segments, no whitespace)", fieldPath, vs.SubPath)
+	}
+	return nil
+}
+
+func validNodeVolumeSubPath(subPath string) bool {
+	if subPath == "" || len(subPath) > 253 || strings.HasPrefix(subPath, "/") || strings.HasPrefix(subPath, ".") {
+		return false
+	}
+	if strings.ContainsFunc(subPath, unicode.IsSpace) || strings.Contains(subPath, "..") {
+		return false
+	}
+	for _, segment := range strings.Split(subPath, "/") {
+		if segment == "" || segment == "." {
+			return false
+		}
+	}
+	return true
+}
+
+type namedNodeVolume struct {
+	field  string
+	volume *NodeVolumeConfig
+}
+
+// validateSharedExistingClaims requires every volume of one GarageNode that
+// binds the same existingClaim to mount a distinct, non-nested subPath.
+// Otherwise two Garage directories (for example metadata_dir and data_dir)
+// would share files: the claim root contains every subdirectory, and a nested
+// subPath puts one directory inside the other.
+func validateSharedExistingClaims(storage *NodeStorageConfig) error {
+	var volumes []namedNodeVolume
+	if storage.Metadata != nil {
+		volumes = append(volumes, namedNodeVolume{"storage.metadata", storage.Metadata})
+	}
+	if storage.Data != nil {
+		volumes = append(volumes, namedNodeVolume{"storage.data", storage.Data})
+	}
+	for i := range storage.DataPaths {
+		volumes = append(volumes, namedNodeVolume{fmt.Sprintf("storage.dataPaths[%d]", i), &storage.DataPaths[i]})
+	}
+	for i := 0; i < len(volumes); i++ {
+		for j := i + 1; j < len(volumes); j++ {
+			a, b := volumes[i], volumes[j]
+			if a.volume.ExistingClaim == "" || a.volume.ExistingClaim != b.volume.ExistingClaim {
+				continue
+			}
+			if a.volume.SubPath == "" || b.volume.SubPath == "" {
+				return fmt.Errorf("%s and %s both use existingClaim %q; each must set a distinct, non-nested subPath so they do not share one directory", a.field, b.field, a.volume.ExistingClaim)
+			}
+			if nodeVolumeSubPathsOverlap(a.volume.SubPath, b.volume.SubPath) {
+				return fmt.Errorf("%s.subPath %q and %s.subPath %q on existingClaim %q must be distinct, non-nested directories", a.field, a.volume.SubPath, b.field, b.volume.SubPath, a.volume.ExistingClaim)
+			}
+		}
+	}
+	return nil
+}
+
+func nodeVolumeSubPathsOverlap(a, b string) bool {
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }

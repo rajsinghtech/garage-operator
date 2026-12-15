@@ -964,7 +964,7 @@ func factorMigrationPurgeInitContainer(sts *appsv1.StatefulSet, purgeID string) 
 		Image:   "busybox:1.37",
 		Command: []string{"/bin/sh", "-c", script},
 		VolumeMounts: []corev1.VolumeMount{
-			{Name: metadataVolName, MountPath: metadataPath},
+			purgeInitMetadataMount(sts),
 		},
 		SecurityContext: purgeInitSecurityContext(sts),
 		// fmValidatePreparedSTS re-reads the StatefulSet and requires the stored
@@ -986,6 +986,24 @@ func factorMigrationPurgeInitContainer(sts *appsv1.StatefulSet, purgeID string) 
 // `rm` fail with EACCES on a root-owned file and stall the pod in Init, so the
 // init container must run as the same user as the storage pod (its effective
 // RunAsUser, or the image default = root when unset).
+
+// purgeInitMetadataMount mounts the metadata directory exactly as the Garage
+// container does. When storage.metadata.subPath selects a subdirectory of an
+// existingClaim (or metadata shares that claim with data), the metadata volume
+// may be named differently or mounted through a subPath, so the purge must
+// follow the Garage container mount instead of assuming the claim root.
+func purgeInitMetadataMount(sts *appsv1.StatefulSet) corev1.VolumeMount {
+	mount := corev1.VolumeMount{Name: metadataVolName, MountPath: metadataPath}
+	if sts == nil {
+		return mount
+	}
+	if name, subPath, ok := nodeStorageMountSubPath(sts.Spec.Template.Spec, metadataPath); ok {
+		mount.Name = name
+		mount.SubPath = subPath
+	}
+	return mount
+}
+
 func purgeInitSecurityContext(sts *appsv1.StatefulSet) *corev1.SecurityContext {
 	sc := &corev1.SecurityContext{
 		AllowPrivilegeEscalation: ptr.To(false),
