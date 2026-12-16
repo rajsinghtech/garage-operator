@@ -22,8 +22,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -166,6 +168,16 @@ func fetchCertManagerManifestOnce(client *http.Client, url string) ([]byte, erro
 func isTransientCertManagerDownloadErr(err error) bool {
 	if err == nil {
 		return false
+	}
+	// The per-attempt context and http.Client deadline are equal, so a stalled
+	// download surfaces as "context deadline exceeded", which none of the
+	// needles below match (run 49886935980 failed BeforeSuite on attempt 1).
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
 	}
 	msg := err.Error()
 	for _, needle := range []string{

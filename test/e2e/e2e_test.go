@@ -3366,7 +3366,7 @@ spec:
 				g.Expect(garageLayoutDataMigrationSettled(history)).To(BeTrue(),
 					"Garage layout data migration not settled yet (current=%d trackers=%v versions=%v)",
 					history.CurrentVersion, history.UpdateTrackers, history.Versions)
-			}, 8*time.Minute, 10*time.Second).Should(Succeed())
+			}, garageLayoutSyncBound, 10*time.Second).Should(Succeed())
 		})
 
 		It("should bind metadata and data selectors to distinct static PVs without retargeting retained claims", func() {
@@ -3481,7 +3481,7 @@ spec:
 						"static-selector GarageNode not Connected/InLayout yet: %s\n%s",
 						state, dumpGarageNodeJoinDiagnostics(testNamespace, staticSelectorNodeName))
 				}
-			}, 8*time.Minute, 5*time.Second).Should(Succeed())
+			}, garageLayoutSyncBound, 5*time.Second).Should(Succeed())
 
 			uidFor := func(kind, name string) string {
 				cmd := exec.Command("kubectl", "get", kind, name, "-n", testNamespace,
@@ -3588,7 +3588,7 @@ spec:
 				g.Expect(garageLayoutDataMigrationSettled(history)).To(BeTrue(),
 					"Garage layout data migration not settled yet (current=%d trackers=%v versions=%v)",
 					history.CurrentVersion, history.UpdateTrackers, history.Versions)
-			}, 8*time.Minute, 10*time.Second).Should(Succeed())
+			}, garageLayoutSyncBound, 10*time.Second).Should(Succeed())
 
 			By("creating and fully establishing an ordinary existingClaim GarageNode")
 			nodeYAML := fmt.Sprintf(`
@@ -3646,7 +3646,7 @@ spec:
 					g.Expect(err).NotTo(HaveOccurred())
 					g.Expect(output).To(Equal("Bound"))
 				}
-			}, 8*time.Minute, 5*time.Second).Should(Succeed())
+			}, garageLayoutSyncBound, 5*time.Second).Should(Succeed())
 
 			uidFor := func(kind, name string) string {
 				cmd := exec.Command("kubectl", "get", kind, name, "-n", testNamespace,
@@ -6082,6 +6082,21 @@ type garageLayoutHistorySnapshot struct {
 		SyncAck uint64 `json:"syncAck"`
 	} `json:"updateTrackers"`
 }
+
+// garageLayoutSyncBound is how long a spec waits for one Garage layout version
+// to finish its table sync (every tracker Sync >= currentVersion) after it was
+// applied. Garage v2.6.0 can lose a sync worker's layout-change wake-up, and a
+// sharded table then waits for its next anti-entropy pass, 10 minutes later
+// (ANTI_ENTROPY_INTERVAL, src/table/replication/sharded.rs:27; full sync is
+// queued only from add_full_sync, src/table/sync.rs:504-521, 580-597). The
+// operator's Tables nudge restarts only bucket/object/version/block_ref/key
+// (LaunchRepair Tables, src/api/admin/repair.rs:41-48); mpu, mpu_counter and
+// object_counter are sharded too (src/model/garage.rs:217-235) and cannot be
+// restarted through the admin API, so 10 minutes is Garage's own worst case.
+// Eight-minute waits sat below it and failed when the stall landed on one of
+// those tables (api-manual-mode, runs 48260051115, 48444285690, 49654961116).
+// 12 minutes = the 10-minute timer plus margin for the full sync itself.
+const garageLayoutSyncBound = 12 * time.Minute
 
 // garageLayoutDataMigrationSettled mirrors internal/garage.LayoutHistoryResponse.DataMigrationSettled:
 // Draining may remain as Garage bookkeeping after every tracked node Sync >= currentVersion.
