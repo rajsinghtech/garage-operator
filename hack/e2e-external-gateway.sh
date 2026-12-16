@@ -279,6 +279,22 @@ if docker container inspect "$GARAGE_CONTAINER" >/dev/null 2>&1; then
     log_error "Refusing to delete pre-existing Docker container '$GARAGE_CONTAINER'"
     exit 1
 fi
+# Pull separately with retries: an anonymous Docker Hub pull occasionally
+# fails with a spurious "authentication required" (main run 49893751149), and
+# docker run would otherwise abort the whole job on that single attempt.
+garage_image_pulled=false
+for attempt in 1 2 3; do
+    if docker pull "$GARAGE_IMAGE"; then
+        garage_image_pulled=true
+        break
+    fi
+    log_info "docker pull $GARAGE_IMAGE failed (attempt ${attempt}/3); retrying..."
+    sleep $((attempt * 10))
+done
+if [ "$garage_image_pulled" != true ]; then
+    log_error "Could not pull $GARAGE_IMAGE"
+    exit 1
+fi
 GARAGE_CONTAINER_ID=$(docker run -d \
     --name "$GARAGE_CONTAINER" \
     --user "$(id -u):$(id -g)" \

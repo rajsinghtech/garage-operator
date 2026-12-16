@@ -689,10 +689,19 @@ spec:
 		Expect(preservedPool).To(HaveKeyWithValue("name", "local"))
 
 		By("editing a v1beta1-representable field and writing the complete v1beta1 view back")
+		// Same optimistic-concurrency race as expectRejected: the operator's
+		// status writes bump resourceVersion between our read and replace
+		// (runs 49647883918, 49654961116). Re-read and retry only on Conflict.
 		var out string
 		var err error
-		objectMap(view, "spec")["imagePullPolicy"] = "Always"
-		out, err = replaceV1beta1(view)
+		Eventually(func(g Gomega) {
+			fresh := readV1beta1()
+			objectMap(fresh, "spec")["imagePullPolicy"] = "Always"
+			out, err = replaceV1beta1(fresh)
+			if err != nil && strings.Contains(out, "please apply your changes to the latest version") {
+				g.Expect(err).NotTo(HaveOccurred(), "lost the optimistic-concurrency race; retrying with a fresh read")
+			}
+		}, time.Minute, 2*time.Second).Should(Succeed())
 		Expect(err).NotTo(HaveOccurred(), "replace node-local fixture through v1beta1: %s", out)
 
 		By("confirming v1beta2-only pools survived and transport annotations did not leak into stored hub state")
@@ -912,7 +921,9 @@ spec:
 		By("waiting for both serialized gateway drains and Garage layout history to settle")
 		Eventually(func(g Gomega) {
 			gatewayTopologyConverged(g, 1)
-		}, 15*time.Minute, 10*time.Second).Should(Succeed())
+			// Two serialized gateway retirements, each its own layout version
+			// that must finish table sync before the next one starts.
+		}, 2*garageLayoutSyncBound, 10*time.Second).Should(Succeed())
 
 		By("scaling gateway tier back from 1 -> 3")
 		_, err = utils.Run(exec.Command("kubectl", "patch", "garageclusters.v1beta2.garage.rajsingh.info", v2ScaleCluster, "-n", testNS,
@@ -921,7 +932,8 @@ spec:
 
 		Eventually(func(g Gomega) {
 			gatewayTopologyConverged(g, 3)
-		}, 10*time.Minute, 10*time.Second).Should(Succeed())
+			// Same serialized admissions in the other direction.
+		}, 2*garageLayoutSyncBound, 10*time.Second).Should(Succeed())
 	})
 
 	// Scenario 11: persistent identity preservation on gateway pod replacement
@@ -1002,7 +1014,7 @@ spec:
 			}
 			initialID = gatewayIDs[0]
 			initialLayoutVersion = layout.Version
-		}, 5*time.Minute, 5*time.Second).Should(Succeed())
+		}, garageLayoutSyncBound, 5*time.Second).Should(Succeed())
 
 		Expect(initialID).NotTo(BeEmpty())
 		var gatewayPodName string
