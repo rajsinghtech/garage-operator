@@ -108,7 +108,6 @@ nav:
       - Generated API reference:
           - Overview: reference/api/index.md
           - GarageAdminToken v1beta1: reference/api/garageadmintoken-v1beta1.md
-          - GarageBucket v1alpha1: reference/api/garagebucket-v1alpha1.md
           - GarageBucket v1beta1: reference/api/garagebucket-v1beta1.md
           - GarageCluster v1beta1: reference/api/garagecluster-v1beta1.md
           - GarageCluster v1beta2: reference/api/garagecluster-v1beta2.md

@@ -25,6 +25,10 @@ helm template garage-operator \
 
 CRDs are upgraded separately by Helm's CRD mechanism. Back up custom resources before a release that changes conversion or schema behavior.
 
+### `GarageBucket` `v1alpha1` is no longer served (v0.10.0)
+
+From `v0.10.0`, `garage.rajsingh.info/v1alpha1` `GarageBucket` requests are rejected. Move any remaining `GarageBucket` manifests and GitOps definitions to `garage.rajsingh.info/v1beta1` before upgrading. Stored buckets are unaffected: `v1beta1` has been the storage version since `v0.4.0`. The unserved `v1alpha1` entry stays in the CRD so clusters that still list `v1alpha1` in `status.storedVersions` can upgrade. See the [migration guide](https://github.com/rajsinghtech/garage-operator/blob/main/MIGRATION.md#garagebucket-v1alpha1-deprecation-not-served-since-v0100).
+
 ### Ingress exposure is opt-in (chart `ingress.enabled`)
 
 Older releases always had create, delete, patch, update and watch rights on `networking.k8s.io/ingresses` cluster-wide, and always watched Ingresses. Now the chart value `ingress.enabled` (default `false`, like `gatewayAPI.enabled`) controls this. When it's set, the chart adds the `--enable-ingress` flag (`ENABLE_INGRESS`) and the Ingress RBAC rules, and the operator registers the Ingress watch. When it isn't, the operator has no Ingress permissions at all.

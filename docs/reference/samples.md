@@ -77,7 +77,6 @@ Available schemas include:
 - [`garagecluster_v1beta2.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagecluster_v1beta2.json)
 - [`garagecluster_v1beta1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagecluster_v1beta1.json)
 - [`garagebucket_v1beta1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagebucket_v1beta1.json)
-- [`garagebucket_v1alpha1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagebucket_v1alpha1.json)
 - [`garagekey_v1beta1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagekey_v1beta1.json)
 - [`garagenode_v1beta1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagenode_v1beta1.json)
 - [`garageadmintoken_v1beta1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garageadmintoken_v1beta1.json)

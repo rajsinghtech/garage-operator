@@ -4,7 +4,7 @@ Notes for moving between operator releases and API versions. For the upgrade pro
 
 | If you... | Read |
 | --- | --- |
-| Still use `GarageBucket` `v1alpha1` | [v1alpha1 deprecation](#garagebucket-v1alpha1-deprecation-stops-being-served-in-v0100) (removed in v0.10.0) |
+| Still use `GarageBucket` `v1alpha1` | [v1alpha1 deprecation](#garagebucket-v1alpha1-deprecation-not-served-since-v0100) (not served since v0.10.0) |
 | Let other namespaces reference your cluster | [bucketScope change in v0.9.1](#security-fix-garagereferencegrant-bucketscope-v091) |
 | Use or plan node-local pools | [Node-local pools](#node-local-pools-v070) |
 | Override `GARAGE_RPC_SECRET` or `GARAGE_CONFIG_FILE` | [Reserved Garage environment variables](#reserved-garage-environment-variables-v070) |
@@ -12,12 +12,11 @@ Notes for moving between operator releases and API versions. For the upgrade pro
 | Have v1beta1 `GarageCluster` manifests | [TL;DR for existing v1beta1 users](#tldr-for-existing-v1beta1-users) |
 | Are on `v1alpha1` resources from before v0.5 | [v1alpha1 → v1beta1](#v1alpha1--v1beta1) |
 
-## GarageBucket `v1alpha1` deprecation (stops being served in v0.10.0)
+## GarageBucket `v1alpha1` deprecation (not served since v0.10.0)
 
 `GarageBucket` `garage.rajsingh.info/v1alpha1` is deprecated and emits an API
-deprecation warning on requests. It remains `served: true` for backwards
-compatibility in `v0.9.x`, and **will stop being served (`served: false`) in
-`v0.10.0`** (keeping the schema entry in CRD `spec.versions` with
+deprecation warning on requests through `v0.9.x`. Since `v0.10.0` it is
+**no longer served (`served: false`)** (keeping the schema entry in CRD `spec.versions` with
 `served: false, storage: false` as long as needed for Kubernetes
 `status.storedVersions` upgrade compatibility).
 
