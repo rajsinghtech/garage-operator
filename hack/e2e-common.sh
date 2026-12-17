@@ -615,7 +615,52 @@ e2e_preload_kind_images() {
         esac
         archive="$(mktemp)"
         docker image save --platform "$platform" --output "$archive" "$image"
+        # docker save --platform writes an OCI-layout archive with no name, so
+        # containerd imports the image as "import-<date>@sha256:..." and the kubelet
+        # would still pull the pod's named reference (#753 first run: curl absent
+        # by name, an import-* entry present; busybox imported an index plus its
+        # manifest). Give the archive the reference pods use, then load it.
+        python3 - "$archive" "$image" <<'PY'
+import io, json, sys, tarfile
+path, image = sys.argv[1], sys.argv[2]
+ref = "docker.io/" + (image if "/" in image else "library/" + image)
+with tarfile.open(path) as src:
+    members = src.getmembers()
+    data = {m.name: src.extractfile(m).read() for m in members if m.isfile()}
+index = json.loads(data["index.json"])
+# Name the image manifest itself, not an attestation manifest (busybox
+# carries one, marked by io.containerd.manifest.subject).
+images = [m for m in index["manifests"] if "io.containerd.manifest.subject" not in m.get("annotations", {})]
+assert len(images) == 1, index
+images[0].setdefault("annotations", {})["io.containerd.image.name"] = ref
+data["index.json"] = json.dumps(index).encode()
+buf = io.BytesIO()
+with tarfile.open(fileobj=buf, mode="w") as dst:
+    for m in members:
+        if m.isfile():
+            m.size = len(data[m.name])
+            dst.addfile(m, io.BytesIO(data[m.name]))
+        else:
+            dst.addfile(m)
+with open(path, "wb") as out:
+    out.write(buf.getvalue())
+PY
         kind load image-archive "$archive" --name "$cluster_name"
         rm -f "$archive"
+        # Prove the reference pods use is on every node, so helper pods never
+        # pull it at test time. Match with a here-string: grep -q on a pipe
+        # fails under pipefail when it exits early and the writer gets SIGPIPE.
+        local ref="docker.io/$image" node
+        if [[ "$image" != */* ]]; then
+            ref="docker.io/library/$image"
+        fi
+        for node in $(kind get nodes --name "$cluster_name"); do
+            if ! grep -Fxq "$ref" <<< "$(docker exec "$node" ctr --namespace=k8s.io images ls -q)"; then
+                echo "[ERROR] Helper image $image is not present on Kind node $node as $ref after preload" >&2
+                docker exec "$node" ctr --namespace=k8s.io images ls -q >&2 || true
+                return 1
+            fi
+            echo "[INFO] Preloaded $image on $node as: $ref"
+        done
     done
 }

@@ -214,17 +214,15 @@ s3_get_canary() {
 # port-forward to a Pod the upgrade might replace. One line per second:
 # "<epoch> s3=<code> health=<code>".
 #
-# kubectl exec tears down the remote session when the client exits; a plain
-# `nohup ... &` child is often reaped with that session, so availability.log
-# never appears and stop_availability_loop fails with a missing file. setsid
-# detaches the loop into its own session, and we refuse to continue until the
+# kubectl exec tears down the remote session when the client exits, so the
+# loop runs in the foreground of a host-side kubectl exec kept open in the
+# background until stop_availability_loop. We refuse to continue until the
 # first sample lands (fail-fast instead of a cryptic cat error 90s later).
 start_availability_loop() {
     kubectl exec -i upgrade-probe -n "$NAMESPACE" -- sh -c "cat > /tmp/loop.sh" <<'SH'
 expect="$1"
 s3_url="$2"
 admin_url="$3"
-echo $$ > /tmp/loop.pid
 : > /tmp/availability.log
 while [ ! -f /tmp/stop ]; do
   ts=$(date +%s)
@@ -235,30 +233,34 @@ while [ ! -f /tmp/stop ]; do
   sleep 1
 done
 SH
-    kubectl exec --request-timeout=90s upgrade-probe -n "$NAMESPACE" -- sh -c '
-        rm -f /tmp/stop /tmp/loop.out /tmp/loop.pid
-        setsid nohup sh /tmp/loop.sh "$1" "$2" "$3" </dev/null >/tmp/loop.out 2>&1 &
-        # Check the PID the loop writes itself. $! is the setsid wrapper, which
-        # busybox forks away from when the caller already leads a process
-        # group, so it can exit while the loop keeps sampling.
-        i=0
-        while [ "$i" -lt 45 ]; do
-            if [ -s /tmp/availability.log ]; then
-                exit 0
-            fi
-            if [ -s /tmp/loop.pid ] && ! kill -0 "$(cat /tmp/loop.pid)" 2>/dev/null; then
-                echo "availability loop exited before first sample:" >&2
-                cat /tmp/loop.out >&2 || true
-                exit 1
-            fi
-            i=$((i + 1))
-            sleep 1
-        done
-        echo "availability loop produced no samples in 45s:" >&2
-        cat /tmp/loop.out >&2 || true
-        ps waux >&2 || true
-        exit 1
-    ' sh "$CANARY_BODY" "$S3_URL" "$ADMIN_URL"
+    kubectl exec upgrade-probe -n "$NAMESPACE" -- rm -f /tmp/stop /tmp/loop.out
+    # Keep the loop attached to a host-side kubectl exec that stays open for
+    # the whole upgrade, instead of detaching it inside the probe with
+    # setsid/nohup. The detached start was unreliable: run 49921894039 found no
+    # loop process and no loop.pid 45s after starting it, and earlier runs
+    # (47354864705, 47381092060, 49029609972) saw the loop gone before its
+    # first sample. The kubectl wrapper adds a 15s --request-timeout to exec,
+    # which would cut the stream, so disable it.
+    kubectl exec --request-timeout=0 upgrade-probe -n "$NAMESPACE" -- \
+        sh /tmp/loop.sh "$CANARY_BODY" "$S3_URL" "$ADMIN_URL" >"$WORK_DIR/loop.out" 2>&1 &
+    AVAILABILITY_EXEC_PID=$!
+    local i=0
+    while [ "$i" -lt 45 ]; do
+        if kubectl exec upgrade-probe -n "$NAMESPACE" -- test -s /tmp/availability.log; then
+            return 0
+        fi
+        if ! kill -0 "$AVAILABILITY_EXEC_PID" 2>/dev/null; then
+            echo "availability loop exited before first sample:" >&2
+            cat "$WORK_DIR/loop.out" >&2 || true
+            return 1
+        fi
+        i=$((i + 1))
+        sleep 1
+    done
+    echo "availability loop produced no samples in 45s:" >&2
+    cat "$WORK_DIR/loop.out" >&2 || true
+    kubectl exec upgrade-probe -n "$NAMESPACE" -- ps waux >&2 || true
+    return 1
 }
 
 stop_availability_loop() {
@@ -266,14 +268,16 @@ stop_availability_loop() {
         touch /tmp/stop
         sleep 2
         if [ ! -s /tmp/availability.log ]; then
-            echo "availability.log missing after stop; loop.out / pid follow:" >&2
-            cat /tmp/loop.out >&2 || true
-            echo "pid=$(cat /tmp/loop.pid 2>/dev/null || echo none)" >&2
+            echo "availability.log missing after stop; loop.out follows:" >&2
+            cat "$WORK_DIR/loop.out" >&2 || true
             ps waux >&2 || true
             exit 1
         fi
         cat /tmp/availability.log
     ' >"$WORK_DIR/availability.txt"
+    if [ -n "${AVAILABILITY_EXEC_PID:-}" ]; then
+        wait "$AVAILABILITY_EXEC_PID" 2>/dev/null || true
+    fi
 }
 
 main() {
