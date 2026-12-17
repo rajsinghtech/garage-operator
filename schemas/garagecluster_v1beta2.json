@@ -3154,6 +3154,10 @@
           ],
           "additionalProperties": false
         },
+        "hostUsers": {
+          "description": "HostUsers sets spec.hostUsers on every pod the operator builds for this\ncluster: storage and gateway StatefulSets, node-local pool DaemonSets and\nthe node-local capability probes. false runs them in a per-pod user\nnamespace, so root in the container maps to an unprivileged user on the\nnode. Unset leaves the Kubernetes default (true). Requires user\nnamespaces on the cluster (stable since Kubernetes 1.33). Changing it\nrolls the affected pods.",
+          "type": "boolean"
+        },
         "image": {
           "description": "Image specifies the Garage container image to use.\nTakes precedence over imageRepository if both are set.",
           "type": "string"

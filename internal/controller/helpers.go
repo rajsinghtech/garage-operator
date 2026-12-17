@@ -1060,17 +1060,20 @@ func withVolumeAttributesClass(pvc corev1.PersistentVolumeClaim, className *stri
 // GarageNode controllers. All fields are already merged/resolved before this
 // struct is constructed — no further defaulting happens inside buildGaragePodSpec.
 type PodSpecConfig struct {
-	Image                     string
-	ImagePullPolicy           corev1.PullPolicy
-	ImagePullSecrets          []corev1.LocalObjectReference
-	Resources                 corev1.ResourceRequirements
-	NodeSelector              map[string]string
-	Tolerations               []corev1.Toleration
-	Affinity                  *corev1.Affinity
-	PriorityClassName         string
-	ServiceAccountName        string
-	SecurityContext           *corev1.PodSecurityContext
-	ContainerSecurityContext  *corev1.SecurityContext
+	Image                    string
+	ImagePullPolicy          corev1.PullPolicy
+	ImagePullSecrets         []corev1.LocalObjectReference
+	Resources                corev1.ResourceRequirements
+	NodeSelector             map[string]string
+	Tolerations              []corev1.Toleration
+	Affinity                 *corev1.Affinity
+	PriorityClassName        string
+	ServiceAccountName       string
+	SecurityContext          *corev1.PodSecurityContext
+	ContainerSecurityContext *corev1.SecurityContext
+	// HostUsers is copied to podSpec.hostUsers when set; nil keeps the
+	// Kubernetes default (the host user namespace).
+	HostUsers                 *bool
 	TopologySpreadConstraints []corev1.TopologySpreadConstraint
 	IsGateway                 bool
 	// ReadinessProbe overrides the gateway tier's readiness probe (gateway only).
@@ -1590,6 +1593,9 @@ func buildGaragePodSpec(
 	}
 	if cfg.SecurityContext != nil {
 		podSpec.SecurityContext = cfg.SecurityContext
+	}
+	if cfg.HostUsers != nil {
+		podSpec.HostUsers = ptr.To(*cfg.HostUsers)
 	}
 	if cfg.PriorityClassName != "" {
 		podSpec.PriorityClassName = cfg.PriorityClassName

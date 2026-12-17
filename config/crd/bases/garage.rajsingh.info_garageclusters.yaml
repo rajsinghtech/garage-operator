@@ -1986,6 +1986,12 @@ spec:
                   - Pods are registered as gateway nodes in the layout (capacity=null)
                   - Must specify connectTo to reference a storage cluster
                 type: boolean
+              hostUsers:
+                description: |-
+                  HostUsers sets spec.hostUsers on every Garage pod of this cluster. false
+                  runs them in a per-pod user namespace. Unset leaves the Kubernetes
+                  default (true).
+                type: boolean
               image:
                 description: |-
                   Image specifies the Garage container image to use.
@@ -10300,6 +10306,16 @@ spec:
                   rule: '!has(self.initContainers) || !has(self.extraContainers) ||
                     !self.initContainers.exists(i, self.extraContainers.exists(e,
                     e.name == i.name))'
+              hostUsers:
+                description: |-
+                  HostUsers sets spec.hostUsers on every pod the operator builds for this
+                  cluster: storage and gateway StatefulSets, node-local pool DaemonSets and
+                  the node-local capability probes. false runs them in a per-pod user
+                  namespace, so root in the container maps to an unprivileged user on the
+                  node. Unset leaves the Kubernetes default (true). Requires user
+                  namespaces on the cluster (stable since Kubernetes 1.33). Changing it
+                  rolls the affected pods.
+                type: boolean
               image:
                 description: |-
                   Image specifies the Garage container image to use.

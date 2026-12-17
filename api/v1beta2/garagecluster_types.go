@@ -92,6 +92,16 @@ type GarageClusterSpec struct {
 	// +optional
 	ServiceAccountName string `json:"serviceAccountName,omitempty"`
 
+	// HostUsers sets spec.hostUsers on every pod the operator builds for this
+	// cluster: storage and gateway StatefulSets, node-local pool DaemonSets and
+	// the node-local capability probes. false runs them in a per-pod user
+	// namespace, so root in the container maps to an unprivileged user on the
+	// node. Unset leaves the Kubernetes default (true). Requires user
+	// namespaces on the cluster (stable since Kubernetes 1.33). Changing it
+	// rolls the affected pods.
+	// +optional
+	HostUsers *bool `json:"hostUsers,omitempty"`
+
 	// Storage configures the long-lived storage tier. The existing replicas,
 	// metadata, and data fields describe the default operator-managed
 	// StatefulSet/PVC member group. NodeLocalPools adds independently configured

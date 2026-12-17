@@ -1235,6 +1235,13 @@ spec:
                     description: Annotations added to the Pods.
                     maxProperties: 64
                     type: object
+                  hostUsers:
+                    description: |-
+                      HostUsers sets spec.hostUsers on the replication Pods. false runs them in
+                      a per-pod user namespace, so root in the container maps to an unprivileged
+                      user on the node. Unset leaves the Kubernetes default (true). Requires
+                      user namespaces on the cluster (stable since Kubernetes 1.33).
+                    type: boolean
                   labels:
                     additionalProperties:
                       type: string

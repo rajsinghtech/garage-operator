@@ -235,7 +235,7 @@ func (c *nodeLocalPoolPrerequisiteChecker) Check(
 	if c.client == nil {
 		return unknownNodeLocalPoolCapability("Kubernetes capability-probe client is not configured")
 	}
-	probe := nodeLocalPoolSchedulingGateDaemonSetProbe(namespace)
+	probe := nodeLocalPoolSchedulingGateDaemonSetProbe(namespace, cluster.Spec.HostUsers)
 	if err := c.client.Create(ctx, probe, &client.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err != nil {
 		if apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) || apierrors.IsNotFound(err) ||
 			apierrors.IsMethodNotSupported(err) {
@@ -547,7 +547,7 @@ func leadingVersionNumber(raw string) (int, error) {
 	return strconv.Atoi(raw[:end])
 }
 
-func nodeLocalPoolSchedulingGateDaemonSetProbe(namespace string) *appsv1.DaemonSet {
+func nodeLocalPoolSchedulingGateDaemonSetProbe(namespace string, hostUsers *bool) *appsv1.DaemonSet {
 	labels := map[string]string{
 		labelAppName:                      nodeLocalPoolCapabilityProbeApp,
 		labelAppManagedBy:                 operatorName,
@@ -562,7 +562,7 @@ func nodeLocalPoolSchedulingGateDaemonSetProbe(namespace string) *appsv1.DaemonS
 			Selector: &metav1.LabelSelector{MatchLabels: labels},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
-				Spec:       nodeLocalPoolCapabilityProbePodSpec("api-dry-run", corev1.RestartPolicyAlways),
+				Spec:       nodeLocalPoolCapabilityProbePodSpec("api-dry-run", corev1.RestartPolicyAlways, hostUsers),
 			},
 		},
 	}
@@ -582,7 +582,7 @@ func nodeLocalPoolSchedulingGatePodProbe(cluster *garagev1beta2.GarageCluster) *
 			},
 			Annotations: map[string]string{nodeLocalPoolCapabilityProbeUID: string(cluster.UID)},
 		},
-		Spec: nodeLocalPoolCapabilityProbePodSpec("probe-"+suffix, corev1.RestartPolicyNever),
+		Spec: nodeLocalPoolCapabilityProbePodSpec("probe-"+suffix, corev1.RestartPolicyNever, cluster.Spec.HostUsers),
 	}
 	if cluster.DeletionTimestamp.IsZero() {
 		probe.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(
@@ -595,8 +595,9 @@ func nodeLocalPoolSchedulingGatePodProbe(cluster *garagev1beta2.GarageCluster) *
 func nodeLocalPoolCapabilityProbePodSpec(
 	nodeSelectorValue string,
 	restartPolicy corev1.RestartPolicy,
+	hostUsers *bool,
 ) corev1.PodSpec {
-	return corev1.PodSpec{
+	spec := corev1.PodSpec{
 		RestartPolicy:                restartPolicy,
 		AutomountServiceAccountToken: ptr.To(false),
 		SchedulingGates:              []corev1.PodSchedulingGate{{Name: nodeLocalPoolCapabilityGateName}},
@@ -622,6 +623,10 @@ func nodeLocalPoolCapabilityProbePodSpec(
 			},
 		}},
 	}
+	if hostUsers != nil {
+		spec.HostUsers = ptr.To(*hostUsers)
+	}
+	return spec
 }
 
 func nodeLocalPoolSchedulerProbeName(cluster *garagev1beta2.GarageCluster) string {

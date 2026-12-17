@@ -128,6 +128,7 @@ func (r *GarageClusterReconciler) reconcileGatewayStatefulSet(ctx context.Contex
 		ServiceAccountName:        cluster.Spec.ServiceAccountName,
 		SecurityContext:           gw.SecurityContext,
 		ContainerSecurityContext:  gw.ContainerSecurityContext,
+		HostUsers:                 cluster.Spec.HostUsers,
 		TopologySpreadConstraints: gw.TopologySpreadConstraints,
 		IsGateway:                 true,
 		ReadinessProbe:            gw.ReadinessProbe,

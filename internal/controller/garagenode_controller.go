@@ -1469,6 +1469,7 @@ func (r *GarageNodeReconciler) reconcileStatefulSetWithRecoveryFence(
 		ServiceAccountName:        serviceAccountName,
 		SecurityContext:           securityContext,
 		ContainerSecurityContext:  containerSecurityContext,
+		HostUsers:                 cluster.Spec.HostUsers,
 		TopologySpreadConstraints: topologySpreadConstraints,
 		IsGateway:                 node.Spec.Gateway,
 		ReadinessProbe:            gatewayReadinessProbe,

@@ -1650,6 +1650,10 @@
           "description": "Gateway marks this cluster as a gateway-only cluster.\nGateway clusters don't store data - they only handle API requests.\nWhen true:\n- Creates a StatefulSet with metadata PVC only (for node identity persistence)\n- Data storage uses EmptyDir (gateways don't store blocks)\n- Pods are registered as gateway nodes in the layout (capacity=null)\n- Must specify connectTo to reference a storage cluster",
           "type": "boolean"
         },
+        "hostUsers": {
+          "description": "HostUsers sets spec.hostUsers on every Garage pod of this cluster. false\nruns them in a per-pod user namespace. Unset leaves the Kubernetes\ndefault (true).",
+          "type": "boolean"
+        },
         "image": {
           "description": "Image specifies the Garage container image to use.\nTakes precedence over imageRepository if both are set.",
           "type": "string"

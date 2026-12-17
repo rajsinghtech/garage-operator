@@ -427,6 +427,9 @@ func buildReplicationJob(in replicationJobInput) *batchv1.Job {
 		podSpec.Tolerations = pt.Tolerations
 		podSpec.Affinity = pt.Affinity
 		podSpec.PriorityClassName = pt.PriorityClassName
+		if pt.HostUsers != nil {
+			podSpec.HostUsers = ptr.To(*pt.HostUsers)
+		}
 	}
 
 	return &batchv1.Job{
