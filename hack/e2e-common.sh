@@ -628,8 +628,11 @@ with tarfile.open(path) as src:
     members = src.getmembers()
     data = {m.name: src.extractfile(m).read() for m in members if m.isfile()}
 index = json.loads(data["index.json"])
-assert len(index["manifests"]) == 1, index
-index["manifests"][0].setdefault("annotations", {})["io.containerd.image.name"] = ref
+# Name the image manifest itself, not an attestation manifest (busybox
+# carries one, marked by io.containerd.manifest.subject).
+images = [m for m in index["manifests"] if "io.containerd.manifest.subject" not in m.get("annotations", {})]
+assert len(images) == 1, index
+images[0].setdefault("annotations", {})["io.containerd.image.name"] = ref
 data["index.json"] = json.dumps(index).encode()
 buf = io.BytesIO()
 with tarfile.open(fileobj=buf, mode="w") as dst:
