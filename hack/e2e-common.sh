@@ -633,11 +633,25 @@ e2e_preload_kind_images() {
             ref="docker.io/library/$image"
         fi
         for node in "${nodes[@]}"; do
-            if docker exec "$node" ctr --namespace=k8s.io images ls -q | grep -Fxq "$ref"; then
+            if grep -Fxq "$ref" <<< "$(docker exec "$node" ctr --namespace=k8s.io images ls -q)"; then
                 echo "[INFO] Preloaded $image on $node as: $ref"
                 continue
             fi
             imported="$(comm -13 <(printf '%s\n' "${before_images[$node]}") <(docker exec "$node" ctr --namespace=k8s.io images ls -q | sort) | grep '^import-' || true)"
+            if [ "$(printf '%s' "$imported" | grep -c .)" -gt 1 ]; then
+                # A multi-platform save can import an index plus its platform
+                # manifest, both named import-* (busybox on multi-cluster).
+                # Keep the manifest.
+                local candidates=() candidate media
+                for candidate in $imported; do
+                    media="$(docker exec "$node" ctr --namespace=k8s.io content get "${candidate##*@}" | tr -d ' \n' || true)"
+                    case "$media" in
+                        *'"mediaType":"application/vnd.oci.image.index'*|*'"mediaType":"application/vnd.docker.distribution.manifest.list'*) ;;
+                        *) candidates+=("$candidate") ;;
+                    esac
+                done
+                imported="$(printf '%s\n' "${candidates[@]}")"
+            fi
             if [ "$(printf '%s' "$imported" | grep -c .)" -ne 1 ]; then
                 echo "[ERROR] Could not identify the imported helper image $image on Kind node $node (new import refs: $imported)" >&2
                 docker exec "$node" ctr --namespace=k8s.io images ls -q >&2 || true
@@ -646,7 +660,7 @@ e2e_preload_kind_images() {
             docker exec "$node" ctr --namespace=k8s.io images tag "$imported" "$ref" >/dev/null
             # Prove the reference pods use now resolves on the node, so the
             # kubelet does not pull it at test time.
-            if ! docker exec "$node" ctr --namespace=k8s.io images ls -q | grep -Fxq "$ref"; then
+            if ! grep -Fxq "$ref" <<< "$(docker exec "$node" ctr --namespace=k8s.io images ls -q)"; then
                 echo "[ERROR] Helper image $image is not present on Kind node $node as $ref after preload" >&2
                 docker exec "$node" ctr --namespace=k8s.io images ls -q >&2 || true
                 return 1
