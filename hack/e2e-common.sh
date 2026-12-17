@@ -576,3 +576,46 @@ pod_name_for_selector() {
             | .metadata.name // empty
         '
 }
+
+# Helper-pod images (curl, aws-cli, busybox) are pulled by the node when a test
+# creates the pod, so a registry hiccup at that moment fails the spec: run
+# 49644634261 failed dual-version because the layout-probe curl pod got
+# ErrImagePull ("failed to fetch anonymous token ... 403 Forbidden" from
+# auth.docker.io) for 15 minutes. Pull them on the host, with retries, and load
+# them into Kind up front, the same way the operator image is loaded. Every
+# helper pod uses imagePullPolicy IfNotPresent (or the default for a tagged
+# image), so the node then never contacts the registry for them.
+
+e2e_preload_kind_images() {
+    local cluster_name="$1" image attempt pulled
+    shift
+    for image in "$@"; do
+        pulled=false
+        for attempt in 1 2 3; do
+            if docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"; then
+                pulled=true
+                break
+            fi
+            echo "[WARN] docker pull $image failed (attempt ${attempt}/3); retrying..." >&2
+            sleep $((attempt * 10))
+        done
+        if [ "$pulled" != true ]; then
+            echo "[ERROR] Could not pull helper image $image" >&2
+            return 1
+        fi
+        # Docker 29 on the runners uses the containerd image store, where
+        # kind load docker-image of a pulled multi-platform image fails with
+        # "ctr: content digest ... not found" (kind known issues, kind#3795).
+        # Export only the node platform and load that archive instead.
+        local platform archive
+        case "$(uname -m)" in
+            x86_64) platform=linux/amd64 ;;
+            aarch64|arm64) platform=linux/arm64 ;;
+            *) platform="linux/$(uname -m)" ;;
+        esac
+        archive="$(mktemp)"
+        docker image save --platform "$platform" --output "$archive" "$image"
+        kind load image-archive "$archive" --name "$cluster_name"
+        rm -f "$archive"
+    done
+}

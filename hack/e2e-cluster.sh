@@ -3685,6 +3685,7 @@ main() {
     # --skip-build reuses an image already present in the host image store; a
     # fresh Kind node still needs it imported before Helm starts the manager.
     kind load docker-image garage-operator:e2e --name "$CLUSTER_NAME"
+    e2e_preload_kind_images "$CLUSTER_NAME" "curlimages/curl:8.14.1@sha256:9a1ed35addb45476afa911696297f8e115993df459278ed036182dd2cd22b67b" "amazon/aws-cli:2.27.41@sha256:bc6b7bba44ce38f9604ede49c584824af919047ea03fbcc7c7610671fdef95d8"
 
     # Step 2.5: Install cert-manager (required by the chart's webhook stack)
     log_info "=== Step 2.5: Installing cert-manager ==="
