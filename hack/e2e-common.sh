@@ -603,6 +603,19 @@ e2e_preload_kind_images() {
             echo "[ERROR] Could not pull helper image $image" >&2
             return 1
         fi
-        kind load docker-image "$image" --name "$cluster_name"
+        # Docker 29 on the runners uses the containerd image store, where
+        # kind load docker-image of a pulled multi-platform image fails with
+        # "ctr: content digest ... not found" (kind known issues, kind#3795).
+        # Export only the node platform and load that archive instead.
+        local platform archive
+        case "$(uname -m)" in
+            x86_64) platform=linux/amd64 ;;
+            aarch64|arm64) platform=linux/arm64 ;;
+            *) platform="linux/$(uname -m)" ;;
+        esac
+        archive="$(mktemp)"
+        docker image save --platform "$platform" --output "$archive" "$image"
+        kind load image-archive "$archive" --name "$cluster_name"
+        rm -f "$archive"
     done
 }
