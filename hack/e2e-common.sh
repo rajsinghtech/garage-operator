@@ -615,19 +615,43 @@ e2e_preload_kind_images() {
         esac
         archive="$(mktemp)"
         docker image save --platform "$platform" --output "$archive" "$image"
+        # The single-platform archive carries no repo tags, so containerd imports
+        # it as "import-<date>@sha256:..." and the kubelet would still pull the
+        # pod's named reference (PR 753 run: curl absent by name, an import-*
+        # entry present). Tag the imported image with the reference pods use.
+        local node
+        local -A before_images=()
+        local -a nodes=()
+        mapfile -t nodes < <(kind get nodes --name "$cluster_name")
+        for node in "${nodes[@]}"; do
+            before_images[$node]="$(docker exec "$node" ctr --namespace=k8s.io images ls -q | sort)"
+        done
         kind load image-archive "$archive" --name "$cluster_name"
         rm -f "$archive"
-        # Prove the image is on every node, so helper pods never pull it at
-        # test time. Match the pinned digest, which the loaded reference keeps.
-        local digest="${image##*@}" node present
-        for node in $(kind get nodes --name "$cluster_name"); do
-            present="$(docker exec "$node" ctr --namespace=k8s.io images ls -q "name~=@${digest}\$")"
-            if [ -z "$present" ]; then
-                echo "[ERROR] Helper image $image is not present on Kind node $node after preload" >&2
+        local ref="docker.io/$image" imported
+        if [[ "$image" != */* ]]; then
+            ref="docker.io/library/$image"
+        fi
+        for node in "${nodes[@]}"; do
+            if docker exec "$node" ctr --namespace=k8s.io images ls -q | grep -Fxq "$ref"; then
+                echo "[INFO] Preloaded $image on $node as: $ref"
+                continue
+            fi
+            imported="$(comm -13 <(printf '%s\n' "${before_images[$node]}") <(docker exec "$node" ctr --namespace=k8s.io images ls -q | sort) | grep '^import-' || true)"
+            if [ "$(printf '%s' "$imported" | grep -c .)" -ne 1 ]; then
+                echo "[ERROR] Could not identify the imported helper image $image on Kind node $node (new import refs: $imported)" >&2
                 docker exec "$node" ctr --namespace=k8s.io images ls -q >&2 || true
                 return 1
             fi
-            echo "[INFO] Preloaded $image on $node as: $(echo "$present" | tr '\n' ' ')"
+            docker exec "$node" ctr --namespace=k8s.io images tag "$imported" "$ref" >/dev/null
+            # Prove the reference pods use now resolves on the node, so the
+            # kubelet does not pull it at test time.
+            if ! docker exec "$node" ctr --namespace=k8s.io images ls -q | grep -Fxq "$ref"; then
+                echo "[ERROR] Helper image $image is not present on Kind node $node as $ref after preload" >&2
+                docker exec "$node" ctr --namespace=k8s.io images ls -q >&2 || true
+                return 1
+            fi
+            echo "[INFO] Preloaded $image on $node as: $ref (tagged from $imported)"
         done
     done
 }
