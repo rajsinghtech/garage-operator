@@ -5,7 +5,7 @@
 | Resource | Current | Compatibility |
 | --- | --- | --- |
 | `GarageCluster` | `garage.rajsingh.info/v1beta2` | `v1beta1` served through conversion; deprecated |
-| `GarageBucket` | `garage.rajsingh.info/v1beta1` | `v1alpha1` deprecated (served with warning); stops being served in `v0.10.0` |
+| `GarageBucket` | `garage.rajsingh.info/v1beta1` | `v1alpha1` deprecated and no longer served since `v0.10.0` (kept unserved in the CRD for upgrade compatibility) |
 | `GarageKey` | `garage.rajsingh.info/v1beta1` | — |
 | `GarageNode` | `garage.rajsingh.info/v1beta1` | — |
 | `GarageAdminToken` | `garage.rajsingh.info/v1beta1` | — |
@@ -39,7 +39,7 @@ The operator uses Garage's `/v2` Admin API and requires Garage `v2.0.0+`. Newer 
 
 ## Planned deprecations and next-API-version cleanups
 
-- **`GarageBucket` `v1alpha1` (`v0.10.0`):** Remains `served: true` with an API deprecation warning through `v0.9.x`, then transitions to `served: false` in `v0.10.0`. The non-served entry stays in CRD `spec.versions` until stored-version migration is complete.
+- **`GarageBucket` `v1alpha1` (`v0.10.0`):** Remained `served: true` with an API deprecation warning through `v0.9.x`, and is `served: false` since `v0.10.0`. The non-served entry stays in CRD `spec.versions` until stored-version migration is complete.
 - **Next API version (`v1beta2` / `v1`) cleanup bundle:**
   - Remove deprecated never-populated status fields (`GarageCluster.status.stagedLayoutVersion`, `stagedRoles`, `layoutPreview`; `GarageKey.status.effectivePermissions`; `GarageNode.status.storedData`, `repairInProgress`, `repairType`, `repairProgress`, `blockErrors`) and deprecated no-op `GarageCluster.spec.layoutManagement.minNodesHealthy`.
   - Add `+listType=map` / `+listMapKey` server-side-apply markers on slice-of-struct fields (such as `GarageCluster.spec.remoteClusters`, `GarageKey.spec.bucketPermissions`, and `GarageReferenceGrant.spec.from`/`to`).

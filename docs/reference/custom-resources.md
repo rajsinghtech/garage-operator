@@ -6,8 +6,7 @@ current API surface, including fields whose safety behavior is easy to miss.
 
 For every served API version, see the [generated API field reference](api/index.md).
 Its field paths, types, defaults, and descriptions are refreshed from the CRD
-schemas. Current versions are generated from Go API types; the served
-GarageBucket v1alpha1 schema is preserved for compatibility. Run
+schemas. Current versions are generated from Go API types. Run
 `make api-reference` after changing the types; `make verify-generate` checks
 freshness in CI.
 
@@ -677,7 +676,6 @@ For complete field-level descriptions, use the versioned generated schemas:
 - [`garagecluster_v1beta2.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagecluster_v1beta2.json)
 - [`garagecluster_v1beta1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagecluster_v1beta1.json)
 - [`garagebucket_v1beta1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagebucket_v1beta1.json)
-- [`garagebucket_v1alpha1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagebucket_v1alpha1.json)
 - [`garagekey_v1beta1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagekey_v1beta1.json)
 - [`garagenode_v1beta1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagenode_v1beta1.json)
 - [`garageadmintoken_v1beta1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garageadmintoken_v1beta1.json)
