@@ -1446,6 +1446,7 @@ fi
 
 log_info "Loading operator image into kind..."
 kind load docker-image garage-operator:cosi-e2e --name "$CLUSTER_NAME"
+e2e_preload_kind_images "$CLUSTER_NAME" "$AWS_CLI_IMAGE"
 
 # Install COSI CRDs
 log_info "Installing COSI CRDs..."

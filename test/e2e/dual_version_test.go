@@ -921,9 +921,7 @@ spec:
 		By("waiting for both serialized gateway drains and Garage layout history to settle")
 		Eventually(func(g Gomega) {
 			gatewayTopologyConverged(g, 1)
-			// Two serialized gateway retirements, each its own layout version
-			// that must finish table sync before the next one starts.
-		}, 2*garageLayoutSyncBound, 10*time.Second).Should(Succeed())
+		}, 15*time.Minute, 10*time.Second).Should(Succeed())
 
 		By("scaling gateway tier back from 1 -> 3")
 		_, err = utils.Run(exec.Command("kubectl", "patch", "garageclusters.v1beta2.garage.rajsingh.info", v2ScaleCluster, "-n", testNS,
@@ -932,8 +930,7 @@ spec:
 
 		Eventually(func(g Gomega) {
 			gatewayTopologyConverged(g, 3)
-			// Same serialized admissions in the other direction.
-		}, 2*garageLayoutSyncBound, 10*time.Second).Should(Succeed())
+		}, 10*time.Minute, 10*time.Second).Should(Succeed())
 	})
 
 	// Scenario 11: persistent identity preservation on gateway pod replacement

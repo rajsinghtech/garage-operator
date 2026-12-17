@@ -306,6 +306,7 @@ main() {
         docker build -t garage-operator:e2e .
     fi
     kind load docker-image garage-operator:e2e --name "$CLUSTER_NAME"
+    e2e_preload_kind_images "$CLUSTER_NAME" "$CURL_IMAGE"
 
     log_info "=== Installing cert-manager ==="
     "$ROOT_DIR/hack/install-cert-manager.sh"
