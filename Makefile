@@ -273,6 +273,9 @@ setup-test-e2e: ## Set up an isolated Kind cluster for e2e tests
 			printf '%s\n%s\n' "$(KIND_CLUSTER)" "$$cluster_uid" > "$$ownership_tmp"; \
 			mv -f -- "$$ownership_tmp" "$(KIND_OWNERSHIP_FILE)"; \
 	fi
+	# Ginkgo shards create their Kind cluster here, not via hack/e2e-cluster.sh,
+	# so preload the helper-pod images (curl, aws-cli) and verify them on every node.
+	@bash -c 'source hack/e2e-common.sh && e2e_preload_kind_images "$(KIND_CLUSTER)" "curlimages/curl:8.14.1@sha256:9a1ed35addb45476afa911696297f8e115993df459278ed036182dd2cd22b67b" "amazon/aws-cli:2.27.41@sha256:bc6b7bba44ce38f9604ede49c584824af919047ea03fbcc7c7610671fdef95d8"'
 
 # CI sets E2E_SKIP_CODEGEN=true: generated code/manifest drift is already gated
 # by verify-generated in test.yml, so e2e shards skip regenerating it.
