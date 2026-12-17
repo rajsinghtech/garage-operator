@@ -617,5 +617,17 @@ e2e_preload_kind_images() {
         docker image save --platform "$platform" --output "$archive" "$image"
         kind load image-archive "$archive" --name "$cluster_name"
         rm -f "$archive"
+        # Prove the image is on every node, so helper pods never pull it at
+        # test time. Match the pinned digest, which the loaded reference keeps.
+        local digest="${image##*@}" node present
+        for node in $(kind get nodes --name "$cluster_name"); do
+            present="$(docker exec "$node" ctr --namespace=k8s.io images ls -q "name~=@${digest}\$")"
+            if [ -z "$present" ]; then
+                echo "[ERROR] Helper image $image is not present on Kind node $node after preload" >&2
+                docker exec "$node" ctr --namespace=k8s.io images ls -q >&2 || true
+                return 1
+            fi
+            echo "[INFO] Preloaded $image on $node as: $(echo "$present" | tr '\n' ' ')"
+        done
     done
 }
