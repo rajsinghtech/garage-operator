@@ -375,6 +375,13 @@ type ReplicationPodTemplate struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	PriorityClassName string `json:"priorityClassName,omitempty"`
+
+	// HostUsers sets spec.hostUsers on the replication Pods. false runs them in
+	// a per-pod user namespace, so root in the container maps to an unprivileged
+	// user on the node. Unset leaves the Kubernetes default (true). Requires
+	// user namespaces on the cluster (stable since Kubernetes 1.33).
+	// +optional
+	HostUsers *bool `json:"hostUsers,omitempty"`
 }
 
 // ReplicationPhase summarizes the state of a GarageReplication.

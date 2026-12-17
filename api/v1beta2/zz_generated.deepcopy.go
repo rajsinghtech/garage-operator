@@ -1359,6 +1359,11 @@ func (in *NodeLocalPoolPodTemplate) DeepCopyInto(out *NodeLocalPoolPodTemplate) 
 		*out = new(v1.SecurityContext)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.HostUsers != nil {
+		in, out := &in.HostUsers, &out.HostUsers
+		*out = new(bool)
+		**out = **in
+	}
 	if in.Env != nil {
 		in, out := &in.Env, &out.Env
 		*out = make([]v1.EnvVar, len(*in))
@@ -1663,6 +1668,11 @@ func (in *PodTemplate) DeepCopyInto(out *PodTemplate) {
 		in, out := &in.ContainerSecurityContext, &out.ContainerSecurityContext
 		*out = new(v1.SecurityContext)
 		(*in).DeepCopyInto(*out)
+	}
+	if in.HostUsers != nil {
+		in, out := &in.HostUsers, &out.HostUsers
+		*out = new(bool)
+		**out = **in
 	}
 	if in.Env != nil {
 		in, out := &in.Env, &out.Env

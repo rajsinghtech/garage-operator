@@ -158,6 +158,7 @@ func (src *GarageCluster) ConvertTo(dstRaw conversion.Hub) error {
 		PriorityClassName:         src.Spec.PriorityClassName,
 		SecurityContext:           src.Spec.SecurityContext,
 		ContainerSecurityContext:  src.Spec.ContainerSecurityContext,
+		HostUsers:                 src.Spec.HostUsers,
 		InitContainers:            src.Spec.InitContainers,
 		ExtraContainers:           src.Spec.ExtraContainers,
 		ExtraVolumes:              src.Spec.ExtraVolumes,
@@ -351,6 +352,7 @@ func (dst *GarageCluster) ConvertFrom(srcRaw conversion.Hub) error {
 		dst.Spec.PriorityClassName = tpl.PriorityClassName
 		dst.Spec.SecurityContext = tpl.SecurityContext
 		dst.Spec.ContainerSecurityContext = tpl.ContainerSecurityContext
+		dst.Spec.HostUsers = tpl.HostUsers
 		dst.Spec.InitContainers = tpl.InitContainers
 		dst.Spec.ExtraContainers = tpl.ExtraContainers
 		dst.Spec.ExtraVolumes = tpl.ExtraVolumes
@@ -465,6 +467,7 @@ func gatewayTierRequiresV1Beta2Payload(gateway *v1beta2.GatewaySpec, view *Garag
 			PriorityClassName:         view.Spec.PriorityClassName,
 			SecurityContext:           view.Spec.SecurityContext,
 			ContainerSecurityContext:  view.Spec.ContainerSecurityContext,
+			HostUsers:                 view.Spec.HostUsers,
 			InitContainers:            view.Spec.InitContainers,
 			ExtraContainers:           view.Spec.ExtraContainers,
 			ExtraVolumes:              view.Spec.ExtraVolumes,
@@ -598,6 +601,7 @@ func (src *GarageCluster) restoreGatewayTier(dst *v1beta2.GarageCluster) error {
 		gateway.PriorityClassName = src.Spec.PriorityClassName
 		gateway.SecurityContext = src.Spec.SecurityContext
 		gateway.ContainerSecurityContext = src.Spec.ContainerSecurityContext
+		gateway.HostUsers = src.Spec.HostUsers
 		gateway.InitContainers = src.Spec.InitContainers
 		gateway.ExtraContainers = src.Spec.ExtraContainers
 		gateway.ExtraVolumes = src.Spec.ExtraVolumes

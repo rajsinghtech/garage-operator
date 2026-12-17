@@ -239,6 +239,7 @@ GarageClusterSpec defines the desired state of GarageCluster
 | `extraVolumes` | array of object | max items: 32; validation: volume name is operator-reserved | ExtraVolumes are added to the pod. Operator-owned volume names are reserved (config, metadata, data, data-<N>, rpc-secret, admin-token, metrics-token). |
 | `extraVolumes[].name` | string | required; min length: 1; max length: 63; pattern: "^\[a-z0-9\](\[-a-z0-9\]*\[a-z0-9\])?$" | Name of the volume. It must be unique across extraVolumes, a DNS-1123 label, and not an operator-reserved volume name. |
 | `gateway` | boolean |  | Gateway marks this cluster as a gateway-only cluster. Gateway clusters don't store data - they only handle API requests. When true: - Creates a StatefulSet with metadata PVC only (for node identity persistence) - Data storage uses EmptyDir (gateways don't store blocks) - Pods are registered as gateway nodes in the layout (capacity=null) - Must specify connectTo to reference a storage cluster |
+| `hostUsers` | boolean |  | HostUsers sets spec.hostUsers on the Garage pods. false runs them in a per-pod user namespace. Unset leaves the Kubernetes default (true). |
 | `image` | string |  | Image specifies the Garage container image to use. Takes precedence over imageRepository if both are set. |
 | `imagePullPolicy` | string | default: "IfNotPresent" | ImagePullPolicy specifies the image pull policy |
 | `imagePullSecrets` | array of object |  | ImagePullSecrets specifies secrets for pulling images from private registries |

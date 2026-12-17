@@ -1848,6 +1848,10 @@
                 }
               ]
             },
+            "hostUsers": {
+              "description": "HostUsers sets spec.hostUsers on the pods built from this template.\nfalse runs them in a per-pod user namespace, so root in the container\nmaps to an unprivileged user on the node. Unset leaves the Kubernetes\ndefault (true). Requires user namespaces on the cluster (stable since\nKubernetes 1.33). Changing it rolls the affected pods.",
+              "type": "boolean"
+            },
             "initContainers": {
               "description": "InitContainers run before the Garage container, after any operator-injected\ninit containers. Entries with restartPolicy: Always are native sidecars\n(Kubernetes 1.29+ beta, GA in 1.33). Names garage, purge-cluster-layout and\nthe prefix garage-operator- are reserved.",
               "items": {
@@ -5776,6 +5780,10 @@
                 }
               ]
             },
+            "hostUsers": {
+              "description": "HostUsers sets spec.hostUsers on the pods built from this template.\nfalse runs them in a per-pod user namespace, so root in the container\nmaps to an unprivileged user on the node. Unset leaves the Kubernetes\ndefault (true). Requires user namespaces on the cluster (stable since\nKubernetes 1.33). Changing it rolls the affected pods.",
+              "type": "boolean"
+            },
             "initContainers": {
               "description": "InitContainers run before the Garage container, after any operator-injected\ninit containers. Entries with restartPolicy: Always are native sidecars\n(Kubernetes 1.29+ beta, GA in 1.33). Names garage, purge-cluster-layout and\nthe prefix garage-operator- are reserved.",
               "items": {
@@ -7838,6 +7846,10 @@
                             "rule": "self.all(v, !(v.name in ['config','metadata','data','rpc-secret','admin-token','metrics-token']) && !v.name.matches('^data-[0-9]+$'))"
                           }
                         ]
+                      },
+                      "hostUsers": {
+                        "description": "HostUsers sets spec.hostUsers on the pods built from this template.\nfalse runs them in a per-pod user namespace, so root in the container\nmaps to an unprivileged user on the node. Unset leaves the Kubernetes\ndefault (true). Requires user namespaces on the cluster (stable since\nKubernetes 1.33). Changing it rolls the affected pods.",
+                        "type": "boolean"
                       },
                       "initContainers": {
                         "description": "InitContainers run before the Garage container, after any operator-injected\ninit containers. Entries with restartPolicy: Always are native sidecars\n(Kubernetes 1.29+ beta, GA in 1.33). Names garage, purge-cluster-layout and\nthe prefix garage-operator- are reserved.",

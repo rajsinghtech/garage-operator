@@ -510,6 +510,14 @@ type NodeLocalPoolPodTemplate struct {
 	// +optional
 	ContainerSecurityContext *corev1.SecurityContext `json:"containerSecurityContext,omitempty"`
 
+	// HostUsers sets spec.hostUsers on the pods built from this template.
+	// false runs them in a per-pod user namespace, so root in the container
+	// maps to an unprivileged user on the node. Unset leaves the Kubernetes
+	// default (true). Requires user namespaces on the cluster (stable since
+	// Kubernetes 1.33). Changing it rolls the affected pods.
+	// +optional
+	HostUsers *bool `json:"hostUsers,omitempty"`
+
 	// Env contains additional environment variables for the Garage container.
 	// Garage config-path and RPC/Admin/metrics credential variables are
 	// operator-reserved because storage-drain safety and mesh identity rely on the
@@ -735,6 +743,14 @@ type PodTemplate struct {
 	// ContainerSecurityContext for the Garage container.
 	// +optional
 	ContainerSecurityContext *corev1.SecurityContext `json:"containerSecurityContext,omitempty"`
+
+	// HostUsers sets spec.hostUsers on the pods built from this template.
+	// false runs them in a per-pod user namespace, so root in the container
+	// maps to an unprivileged user on the node. Unset leaves the Kubernetes
+	// default (true). Requires user namespaces on the cluster (stable since
+	// Kubernetes 1.33). Changing it rolls the affected pods.
+	// +optional
+	HostUsers *bool `json:"hostUsers,omitempty"`
 
 	// Env is a list of additional environment variables to set on the Garage
 	// container. Garage config-path and RPC/Admin/metrics credential variables are
