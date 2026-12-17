@@ -110,34 +110,27 @@ func TestReplicationJobHostUsers(t *testing.T) {
 }
 
 func TestNodeLocalPoolProbeHostUsers(t *testing.T) {
-	pool := func(v *bool) garagev1beta2.NodeLocalPoolSpec {
-		return garagev1beta2.NodeLocalPoolSpec{Name: "p", PodTemplate: &garagev1beta2.NodeLocalPoolPodTemplate{HostUsers: v}}
-	}
-	storage := func(v *bool, pools ...garagev1beta2.NodeLocalPoolSpec) *garagev1beta2.GarageCluster {
-		return &garagev1beta2.GarageCluster{Spec: garagev1beta2.GarageClusterSpec{
-			Storage: &garagev1beta2.StorageSpec{PodTemplate: garagev1beta2.PodTemplate{HostUsers: v}, NodeLocalPools: pools},
-		}}
-	}
 	check := func(name string, got, want *bool) {
 		t.Helper()
 		if (got == nil) != (want == nil) || (got != nil && *got != *want) {
 			t.Fatalf("%s: got %v want %v", name, got, want)
 		}
 	}
-	check("nil cluster", nodeLocalPoolProbeHostUsers(nil), nil)
-	check("unset", nodeLocalPoolProbeHostUsers(storage(nil, pool(nil))), nil)
-	check("storage false", nodeLocalPoolProbeHostUsers(storage(ptr.To(false), pool(ptr.To(true)))), ptr.To(false))
-	check("pool false", nodeLocalPoolProbeHostUsers(storage(nil, pool(nil), pool(ptr.To(false)))), ptr.To(false))
-
-	cluster := storage(ptr.To(false))
-	cluster.Namespace = testNamespace
-	cluster.UID = "probe-uid"
-	ds := nodeLocalPoolSchedulingGateDaemonSetProbe(cluster.Namespace, nodeLocalPoolProbeHostUsers(cluster))
-	check("dry-run daemonset probe", ds.Spec.Template.Spec.HostUsers, ptr.To(false))
-	pod := nodeLocalPoolSchedulingGatePodProbe(cluster)
-	check("scheduler probe pod", pod.Spec.HostUsers, ptr.To(false))
-	plain := nodeLocalPoolSchedulingGatePodProbe(storage(nil))
-	check("scheduler probe pod unset", plain.Spec.HostUsers, nil)
+	cluster := func(v *bool) *garagev1beta2.GarageCluster {
+		return &garagev1beta2.GarageCluster{
+			ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, UID: "probe-uid"},
+			Spec:       garagev1beta2.GarageClusterSpec{HostUsers: v},
+		}
+	}
+	for _, tc := range hostUsersCases() {
+		c := cluster(tc.value)
+		ds := nodeLocalPoolSchedulingGateDaemonSetProbe(c.Namespace, c.Spec.HostUsers)
+		check("dry-run daemonset probe "+tc.name, ds.Spec.Template.Spec.HostUsers, tc.value)
+		check("scheduler probe pod "+tc.name, nodeLocalPoolSchedulingGatePodProbe(c).Spec.HostUsers, tc.value)
+		if tc.value != nil && nodeLocalPoolSchedulingGatePodProbe(c).Spec.HostUsers == tc.value {
+			t.Fatalf("%s: probe hostUsers pointer must be copied, not shared with the API object", tc.name)
+		}
+	}
 }
 
 var _ = Describe("hostUsers on operator-built pods (#755)", func() {
@@ -151,7 +144,7 @@ var _ = Describe("hostUsers on operator-built pods (#755)", func() {
 		return &GarageNodeReconciler{Client: k8sClient, APIReader: k8sClient, Scheme: k8sClient.Scheme()}
 	}
 
-	It("sets spec.gateway.hostUsers on the gateway StatefulSet and changes its pod-spec hash", func() {
+	It("sets spec.hostUsers on the gateway StatefulSet and changes its pod-spec hash", func() {
 		cluster := &garagev1beta2.GarageCluster{
 			ObjectMeta: metav1.ObjectMeta{Name: uniqueClusterName("hostusers-gw"), Namespace: testNamespace},
 			Spec: garagev1beta2.GarageClusterSpec{
@@ -175,7 +168,7 @@ var _ = Describe("hostUsers on operator-built pods (#755)", func() {
 
 		for _, v := range []bool{false, true} {
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster)).To(Succeed())
-			cluster.Spec.Gateway.HostUsers = ptr.To(v)
+			cluster.Spec.HostUsers = ptr.To(v)
 			Expect(k8sClient.Update(ctx, cluster)).To(Succeed())
 			Expect(clusterReconciler().reconcileGatewayStatefulSet(ctx, cluster, "cfg")).To(Succeed())
 			expectHostUsers(get().Spec.Template.Spec.HostUsers, ptr.To(v))
@@ -184,21 +177,21 @@ var _ = Describe("hostUsers on operator-built pods (#755)", func() {
 		trueHash := get().Spec.Template.Annotations[annotationPodSpecHash]
 
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster)).To(Succeed())
-		cluster.Spec.Gateway.HostUsers = ptr.To(false)
+		cluster.Spec.HostUsers = ptr.To(false)
 		Expect(k8sClient.Update(ctx, cluster)).To(Succeed())
 		Expect(clusterReconciler().reconcileGatewayStatefulSet(ctx, cluster, "cfg")).To(Succeed())
 		Expect(get().Spec.Template.Annotations[annotationPodSpecHash]).NotTo(Equal(trueHash))
 
 		By("clearing the field restores the default and the original hash")
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(cluster), cluster)).To(Succeed())
-		cluster.Spec.Gateway.HostUsers = nil
+		cluster.Spec.HostUsers = nil
 		Expect(k8sClient.Update(ctx, cluster)).To(Succeed())
 		Expect(clusterReconciler().reconcileGatewayStatefulSet(ctx, cluster, "cfg")).To(Succeed())
 		Expect(get().Spec.Template.Spec.HostUsers).To(BeNil())
 		Expect(get().Spec.Template.Annotations[annotationPodSpecHash]).To(Equal(unsetHash))
 	})
 
-	It("inherits spec.storage.hostUsers on GarageNode storage StatefulSets and changes the pod-spec hash", func() {
+	It("applies spec.hostUsers to GarageNode storage StatefulSets and changes the pod-spec hash", func() {
 		cluster := &garagev1beta2.GarageCluster{
 			ObjectMeta: metav1.ObjectMeta{Name: uniqueClusterName("hostusers-node"), Namespace: testNamespace},
 			Spec: garagev1beta2.GarageClusterSpec{
@@ -247,7 +240,7 @@ var _ = Describe("hostUsers on operator-built pods (#755)", func() {
 		Expect(get().Spec.Template.Spec.HostUsers).To(BeNil())
 		unsetHash := get().Spec.Template.Annotations[annotationPodSpecHash]
 
-		cluster.Spec.Storage.HostUsers = ptr.To(false)
+		cluster.Spec.HostUsers = ptr.To(false)
 		Expect(nodeReconciler().reconcileStatefulSet(ctx, node, cluster)).To(Succeed())
 		expectHostUsers(get().Spec.Template.Spec.HostUsers, ptr.To(false))
 		falseHash := get().Spec.Template.Annotations[annotationPodSpecHash]
@@ -255,18 +248,18 @@ var _ = Describe("hostUsers on operator-built pods (#755)", func() {
 		Expect(storageRolloutInputToken(cluster, node, falseHash, "cfg")).
 			NotTo(Equal(storageRolloutInputToken(cluster, node, unsetHash, "cfg")))
 
-		cluster.Spec.Storage.HostUsers = ptr.To(true)
+		cluster.Spec.HostUsers = ptr.To(true)
 		Expect(nodeReconciler().reconcileStatefulSet(ctx, node, cluster)).To(Succeed())
 		expectHostUsers(get().Spec.Template.Spec.HostUsers, ptr.To(true))
 		Expect(get().Spec.Template.Annotations[annotationPodSpecHash]).NotTo(Equal(falseHash))
 
-		cluster.Spec.Storage.HostUsers = nil
+		cluster.Spec.HostUsers = nil
 		Expect(nodeReconciler().reconcileStatefulSet(ctx, node, cluster)).To(Succeed())
 		Expect(get().Spec.Template.Spec.HostUsers).To(BeNil())
 		Expect(get().Spec.Template.Annotations[annotationPodSpecHash]).To(Equal(unsetHash))
 	})
 
-	It("sets nodeLocalPools[].podTemplate.hostUsers on the pool DaemonSet and changes its pod-spec hash", func() {
+	It("applies spec.hostUsers to the node-local pool DaemonSet and changes its pod-spec hash", func() {
 		capacity := resource.MustParse("500Gi")
 		cluster := &garagev1beta2.GarageCluster{
 			ObjectMeta: metav1.ObjectMeta{Name: uniqueClusterName("hostusers-pool"), Namespace: testNamespace},
@@ -303,13 +296,13 @@ var _ = Describe("hostUsers on operator-built pods (#755)", func() {
 		Expect(get().Spec.Template.Spec.HostUsers).To(BeNil())
 		unsetHash := get().Spec.Template.Annotations[annotationPodSpecHash]
 
-		pool.PodTemplate = &garagev1beta2.NodeLocalPoolPodTemplate{HostUsers: ptr.To(false)}
+		cluster.Spec.HostUsers = ptr.To(false)
 		Expect(clusterReconciler().reconcileNodeLocalPoolDaemonSet(ctx, cluster, pool, activationLabel, "hash")).To(Succeed())
 		expectHostUsers(get().Spec.Template.Spec.HostUsers, ptr.To(false))
 		falseHash := get().Spec.Template.Annotations[annotationPodSpecHash]
 		Expect(falseHash).NotTo(Equal(unsetHash))
 
-		pool.PodTemplate = &garagev1beta2.NodeLocalPoolPodTemplate{HostUsers: ptr.To(true)}
+		cluster.Spec.HostUsers = ptr.To(true)
 		Expect(clusterReconciler().reconcileNodeLocalPoolDaemonSet(ctx, cluster, pool, activationLabel, "hash")).To(Succeed())
 		expectHostUsers(get().Spec.Template.Spec.HostUsers, ptr.To(true))
 		Expect(get().Spec.Template.Annotations[annotationPodSpecHash]).NotTo(Equal(falseHash))

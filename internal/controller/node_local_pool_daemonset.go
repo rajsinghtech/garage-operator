@@ -128,7 +128,7 @@ func (r *GarageClusterReconciler) reconcileNodeLocalPoolDaemonSetWithRecoveryFen
 		ServiceAccountName:        cluster.Spec.ServiceAccountName,
 		SecurityContext:           podTemplate.SecurityContext,
 		ContainerSecurityContext:  podTemplate.ContainerSecurityContext,
-		HostUsers:                 podTemplate.HostUsers,
+		HostUsers:                 cluster.Spec.HostUsers,
 		TopologySpreadConstraints: podTemplate.TopologySpreadConstraints,
 		Logging:                   cluster.Spec.Logging,
 		Env:                       podTemplate.Env,

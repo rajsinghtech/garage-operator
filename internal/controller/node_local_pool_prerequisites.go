@@ -235,7 +235,7 @@ func (c *nodeLocalPoolPrerequisiteChecker) Check(
 	if c.client == nil {
 		return unknownNodeLocalPoolCapability("Kubernetes capability-probe client is not configured")
 	}
-	probe := nodeLocalPoolSchedulingGateDaemonSetProbe(namespace, nodeLocalPoolProbeHostUsers(cluster))
+	probe := nodeLocalPoolSchedulingGateDaemonSetProbe(namespace, cluster.Spec.HostUsers)
 	if err := c.client.Create(ctx, probe, &client.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err != nil {
 		if apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) || apierrors.IsNotFound(err) ||
 			apierrors.IsMethodNotSupported(err) {
@@ -582,7 +582,7 @@ func nodeLocalPoolSchedulingGatePodProbe(cluster *garagev1beta2.GarageCluster) *
 			},
 			Annotations: map[string]string{nodeLocalPoolCapabilityProbeUID: string(cluster.UID)},
 		},
-		Spec: nodeLocalPoolCapabilityProbePodSpec("probe-"+suffix, corev1.RestartPolicyNever, nodeLocalPoolProbeHostUsers(cluster)),
+		Spec: nodeLocalPoolCapabilityProbePodSpec("probe-"+suffix, corev1.RestartPolicyNever, cluster.Spec.HostUsers),
 	}
 	if cluster.DeletionTimestamp.IsZero() {
 		probe.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(
@@ -627,26 +627,6 @@ func nodeLocalPoolCapabilityProbePodSpec(
 		spec.HostUsers = ptr.To(*hostUsers)
 	}
 	return spec
-}
-
-// nodeLocalPoolProbeHostUsers returns the hostUsers value for the node-local
-// capability probes, which are created in the GarageCluster namespace and so
-// face the same admission policies as the pool pods. It uses the storage tier's
-// value when set, otherwise the first node-local pool that sets one. It is nil
-// (Kubernetes default) when no template sets hostUsers.
-func nodeLocalPoolProbeHostUsers(cluster *garagev1beta2.GarageCluster) *bool {
-	if cluster == nil || cluster.Spec.Storage == nil {
-		return nil
-	}
-	if cluster.Spec.Storage.HostUsers != nil {
-		return cluster.Spec.Storage.HostUsers
-	}
-	for i := range cluster.Spec.Storage.NodeLocalPools {
-		if pt := cluster.Spec.Storage.NodeLocalPools[i].PodTemplate; pt != nil && pt.HostUsers != nil {
-			return pt.HostUsers
-		}
-	}
-	return nil
 }
 
 func nodeLocalPoolSchedulerProbeName(cluster *garagev1beta2.GarageCluster) string {

@@ -1651,7 +1651,7 @@
           "type": "boolean"
         },
         "hostUsers": {
-          "description": "HostUsers sets spec.hostUsers on the Garage pods. false runs them in a\nper-pod user namespace. Unset leaves the Kubernetes default (true).",
+          "description": "HostUsers sets spec.hostUsers on every Garage pod of this cluster. false\nruns them in a per-pod user namespace. Unset leaves the Kubernetes\ndefault (true).",
           "type": "boolean"
         },
         "image": {

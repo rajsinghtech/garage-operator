@@ -1313,7 +1313,6 @@ func (r *GarageNodeReconciler) reconcileStatefulSetWithRecoveryFence(
 		clusterPriorityClassName         string
 		clusterSecurityContext           *corev1.PodSecurityContext
 		clusterContainerSecurityContext  *corev1.SecurityContext
-		clusterHostUsers                 *bool
 		clusterTopologySpreadConstraints []corev1.TopologySpreadConstraint
 		clusterPodLabels                 map[string]string
 		clusterPodAnnotations            map[string]string
@@ -1328,7 +1327,6 @@ func (r *GarageNodeReconciler) reconcileStatefulSetWithRecoveryFence(
 		clusterPriorityClassName = tierTemplate.PriorityClassName
 		clusterSecurityContext = tierTemplate.SecurityContext
 		clusterContainerSecurityContext = tierTemplate.ContainerSecurityContext
-		clusterHostUsers = tierTemplate.HostUsers
 		clusterTopologySpreadConstraints = tierTemplate.TopologySpreadConstraints
 		clusterPodLabels = tierTemplate.PodLabels
 		clusterPodAnnotations = tierTemplate.PodAnnotations
@@ -1471,7 +1469,7 @@ func (r *GarageNodeReconciler) reconcileStatefulSetWithRecoveryFence(
 		ServiceAccountName:        serviceAccountName,
 		SecurityContext:           securityContext,
 		ContainerSecurityContext:  containerSecurityContext,
-		HostUsers:                 clusterHostUsers,
+		HostUsers:                 cluster.Spec.HostUsers,
 		TopologySpreadConstraints: topologySpreadConstraints,
 		IsGateway:                 node.Spec.Gateway,
 		ReadinessProbe:            gatewayReadinessProbe,

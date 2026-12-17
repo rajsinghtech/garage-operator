@@ -200,8 +200,9 @@ type GarageClusterSpec struct {
 	// +optional
 	ContainerSecurityContext *corev1.SecurityContext `json:"containerSecurityContext,omitempty"`
 
-	// HostUsers sets spec.hostUsers on the Garage pods. false runs them in a
-	// per-pod user namespace. Unset leaves the Kubernetes default (true).
+	// HostUsers sets spec.hostUsers on every Garage pod of this cluster. false
+	// runs them in a per-pod user namespace. Unset leaves the Kubernetes
+	// default (true).
 	// +optional
 	HostUsers *bool `json:"hostUsers,omitempty"`
 
