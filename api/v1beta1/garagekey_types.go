@@ -27,6 +27,7 @@ import (
 // +kubebuilder:validation:XValidation:rule="self.clusterRef.name == oldSelf.clusterRef.name",message="clusterRef.name is immutable after creation"
 // +kubebuilder:validation:XValidation:rule="!has(self.clusterRef.__namespace__) || !has(oldSelf.clusterRef.__namespace__) || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__",message="clusterRef.namespace is immutable after creation"
 // +kubebuilder:validation:XValidation:rule="has(self.importKey) == has(oldSelf.importKey) && (!has(self.importKey) || self.importKey == oldSelf.importKey)",message="importKey is immutable after creation"
+// +kubebuilder:validation:XValidation:rule="!(has(self.expiresAt) && has(self.neverExpires) && self.neverExpires)",message="expiresAt and neverExpires are mutually exclusive"
 type GarageKeySpec struct {
 	// ClusterRef references the GarageCluster this key belongs to
 	// +required
@@ -116,6 +117,10 @@ type GarageKeySpec struct {
 // those versions Garage answers 400 and the GarageKey Ready condition reports
 // it with reason ImportKeyRejected. Credentials read from secretRef are checked
 // only by Garage.
+// +kubebuilder:validation:XValidation:rule="has(self.secretRef) != (has(self.accessKeyId) || has(self.secretAccessKey))",message="specify either secretRef or inline credentials (accessKeyId/secretAccessKey), not both"
+// +kubebuilder:validation:XValidation:rule="has(self.secretRef) || (has(self.accessKeyId) && has(self.secretAccessKey))",message="both accessKeyId and secretAccessKey are required when specifying inline credentials"
+// +kubebuilder:validation:XValidation:rule="has(self.secretRef) || (!has(self.accessKeyIdKey) && !has(self.secretAccessKeyKey))",message="accessKeyIdKey and secretAccessKeyKey can only be used with secretRef"
+// +kubebuilder:validation:XValidation:rule="!has(self.secretRef) || (has(self.accessKeyIdKey) ? self.accessKeyIdKey : 'access-key-id') != (has(self.secretAccessKeyKey) ? self.secretAccessKeyKey : 'secret-access-key')",message="accessKeyIdKey and secretAccessKeyKey must be different"
 type ImportKeyConfig struct {
 	// AccessKeyID is the existing Garage access key ID. Garage v2.3 and newer
 	// accept at least 8 characters from ASCII letters, digits, '-', '_' and '.'

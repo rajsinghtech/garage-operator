@@ -63,8 +63,8 @@ GarageClusterSpec defines the desired state of a GarageCluster. A cluster has tw
 | `connectTo.clusterRef.kubeConfigSecretRef.key` | string | required | The key of the secret to select from. Must be a valid secret key. |
 | `connectTo.clusterRef.kubeConfigSecretRef.name` | string | default: "" | Name of the referent. This field is effectively required, but due to backwards compatibility is allowed to be empty. Instances of this type with an empty value here are almost certainly wrong. More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names |
 | `connectTo.clusterRef.kubeConfigSecretRef.optional` | boolean |  | Specify whether the Secret or its key must be defined |
-| `connectTo.clusterRef.name` | string | required | Name of the GarageCluster resource. |
-| `connectTo.clusterRef.namespace` | string |  | Namespace of the GarageCluster. Defaults to the referencing resource's namespace. Cross-namespace references require a GarageReferenceGrant in the target namespace. |
+| `connectTo.clusterRef.name` | string | required; max length: 253 | Name of the GarageCluster resource. |
+| `connectTo.clusterRef.namespace` | string | max length: 63 | Namespace of the GarageCluster. Defaults to the referencing resource's namespace. Cross-namespace references require a GarageReferenceGrant in the target namespace. |
 | `connectTo.rpcSecretRef` | object |  | RPCSecretRef references a secret containing the shared RPC secret. |
 | `connectTo.rpcSecretRef.key` | string | required | The key of the secret to select from. Must be a valid secret key. |
 | `connectTo.rpcSecretRef.name` | string | default: "" | Name of the referent. This field is effectively required, but due to backwards compatibility is allowed to be empty. Instances of this type with an empty value here are almost certainly wrong. More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names |
@@ -76,7 +76,7 @@ GarageClusterSpec defines the desired state of a GarageCluster. A cluster has tw
 | `defaultNodeTags` | array of string |  | DefaultNodeTags are tags applied to all auto-managed nodes. Only used when LayoutPolicy is "Auto". |
 | `deletionPolicy` | string | enum: \["Destroy", "Drain"\] | DeletionPolicy controls deletion-time Garage layout handling. Destroy is whole-store teardown and does not attempt Garage's invalid empty-layout transition. Drain retires one federated site and blocks deletion until its roles migrate to surviving replicas and layout history settles. HostPath data is never deleted; PVC cleanup remains controlled by storage.pvcRetentionPolicy. When omitted, standalone clusters retain legacy Destroy behavior. Federated deletion is refused until this is set explicitly; if admission is bypassed, the controller fails closed as Drain. |
 | `discovery` | object |  | Discovery configures peer discovery mechanisms |
-| `discovery.consul` | object |  | Consul configures Consul-based peer discovery. |
+| `discovery.consul` | object | validation: clientCertSecretRef and clientKeySecretRef must be configured together; validation: clientCertSecretRef is supported only with api: catalog | Consul configures Consul-based peer discovery. |
 | `discovery.consul.api` | string | default: "catalog"; enum: \["catalog", "agent"\] | API specifies the service registration API. |
 | `discovery.consul.caCert` | string |  | CACert is the CA certificate for TLS connection. |
 | `discovery.consul.caCertSecretRef` | object |  | CACertSecretRef references a secret containing the CA certificate. |
@@ -362,7 +362,7 @@ GarageClusterSpec defines the desired state of a GarageCluster. A cluster has tw
 | `gateway.metadata.volumeClaimTemplateSpec.volumeName` | string |  | volumeName is the binding reference to the PersistentVolume backing this claim. |
 | `gateway.nodeSelector` | map of string |  | NodeSelector for pod scheduling. |
 | `gateway.podAnnotations` | map of string |  | PodAnnotations to add to pods. |
-| `gateway.podDisruptionBudget` | object |  | PodDisruptionBudget configures a PDB for the gateway workloads. Gateway pods serve S3/Admin traffic but hold no object data, so a PDB only protects request availability during node drains — not data durability. |
+| `gateway.podDisruptionBudget` | object | validation: minAvailable and maxUnavailable are mutually exclusive | PodDisruptionBudget configures a PDB for the gateway workloads. Gateway pods serve S3/Admin traffic but hold no object data, so a PDB only protects request availability during node drains — not data durability. |
 | `gateway.podDisruptionBudget.enabled` | boolean | default: true | Enabled enables PodDisruptionBudget creation |
 | `gateway.podDisruptionBudget.maxUnavailable` | integer or string |  | MaxUnavailable specifies the maximum number of pods that can be unavailable. |
 | `gateway.podDisruptionBudget.minAvailable` | integer or string |  | MinAvailable specifies the minimum number of pods that must be available. |
@@ -466,7 +466,7 @@ GarageClusterSpec defines the desired state of a GarageCluster. A cluster has tw
 | `layoutManagement.autoApply` | boolean |  | AutoApply automatically applies staged layout changes. |
 | `layoutManagement.drain` | object |  | Drain configures the fail-closed boundary for positive-capacity removal across the canonical Garage layout. It is deliberately independent of a local storage workload: management handles, mixed PVC/SMB/node-local-pool sites, external GarageNodes, scale-down, and deletionPolicy: Drain all coordinate through the same policy. |
 | `layoutManagement.drain.unverifiedPeersPolicy` | string | default: "Block"; enum: \["Block", "AssumeConsistent"\] | UnverifiedPeersPolicy defaults to Block. AssumeConsistent is required for federated or externally managed processes and is a deliberate maintenance assertion, not an online safety guarantee. |
-| `layoutManagement.minNodesHealthy` | integer |  | MinNodesHealthy is the minimum healthy nodes required before applying layout changes. Deprecated: MinNodesHealthy is currently a no-op and is ignored by the controller; it will be removed in the next API version. |
+| `layoutManagement.minNodesHealthy` | integer | min: 0 | MinNodesHealthy is the minimum healthy nodes required before applying layout changes. Deprecated: MinNodesHealthy is currently a no-op and is ignored by the controller; it will be removed in the next API version. |
 | `layoutManagement.redundancyVerification` | object |  | RedundancyVerification configures the FullyReplicated proof (#474). |
 | `layoutManagement.redundancyVerification.onTopologyChange` | boolean |  | OnTopologyChange starts a blocks-only proof, one local storage node at a time, when the storage nodes, zones or capacities of the layout change after the operator recorded its baseline. Off by default: proofs then run only from the annotation. Ignored on a Follower site. |
 | `layoutManagement.siteRole` | string | enum: \["Writer", "Follower"\] | SiteRole selects whether this GarageCluster may change the shared Garage layout. Absent is equivalent to Writer, the behavior of every release before this field existed. A Follower never stages, applies, reverts, or removes roles; it only reconciles its own workloads and reports status. Exactly one site in a federation should be the Writer. |
@@ -504,7 +504,7 @@ GarageClusterSpec defines the desired state of a GarageCluster. A cluster has tw
 | `network.rpcTimeout` | string |  | RPCTimeout sets the RPC call timeout. |
 | `network.service` | object | validation: ipFamilies may list at most one family when ipFamilyPolicy is SingleStack; validation: ipFamilies must not repeat the same family | Service configures operator-managed Kubernetes Services for the cluster (API, gateway, headless, and public-endpoint RPC), including optional IP family fields. |
 | `network.service.annotations` | map of string |  | Annotations to add to the service. |
-| `network.service.externalTrafficPolicy` | string |  | ExternalTrafficPolicy for LoadBalancer/NodePort. |
+| `network.service.externalTrafficPolicy` | string | enum: \["Cluster", "Local"\] | ExternalTrafficPolicy for LoadBalancer/NodePort. |
 | `network.service.ipFamilies` | array of string | max items: 2 | IPFamilies for every operator-managed Service, primary family first. Unset keeps the Kubernetes default (on create) or the last applied live value (on update). The primary family is immutable on an existing Service (enforced by the Kubernetes API server); a rejected update surfaces as a reconcile error. |
 | `network.service.ipFamilyPolicy` | string | enum: \["SingleStack", "PreferDualStack", "RequireDualStack"\] | IPFamilyPolicy for every operator-managed Service. Unset keeps the Kubernetes default (on create) or the last applied live value (on update); set SingleStack to return to single-stack. Headless Services (ClusterIP=None) still accept these fields for dual-stack EndpointSlices. |
 | `network.service.labels` | map of string |  | Labels to add to the service. Operator-managed labels take precedence on conflict. |
@@ -537,7 +537,7 @@ GarageClusterSpec defines the desired state of a GarageCluster. A cluster has tw
 | `remoteClusters[].defaultCapacity` | integer or string | pattern: "^(\\+\|-)?((\[0-9\]+(\\.\[0-9\]*)?)\|(\\.\[0-9\]+))((\[KMGTPE\]i)\|\[numkMGTPE\]\|(\[eE\](\\+\|-)?((\[0-9\]+(\\.\[0-9\]*)?)\|(\\.\[0-9\]+))))?$" | DefaultCapacity is retained for API compatibility but is not supported. Remote role capacity is copied from the source cluster's committed or staged layout and cannot be overridden by the importing cluster. |
 | `remoteClusters[].name` | string | required; min length: 1 | Name is a friendly name for this remote cluster. |
 | `remoteClusters[].zone` | string | required; min length: 1 | Zone is the zone name for nodes in this remote cluster. |
-| `replication` | object |  | Replication configures data replication settings. If omitted, defaults to factor: 3 and consistencyMode: consistent. |
+| `replication` | object | validation: zoneRedundancyMinZones must be set if and only if zoneRedundancyMode is AtLeast; validation: zoneRedundancyMinZones cannot exceed replication factor | Replication configures data replication settings. If omitted, defaults to factor: 3 and consistencyMode: consistent. |
 | `replication.consistencyMode` | string | default: "consistent"; enum: \["consistent", "degraded", "dangerous"\] | ConsistencyMode controls quorum behavior for read/write operations. |
 | `replication.factor` | integer | required; default: 3; min: 1; max: 7 | Factor is the replication factor (1, 2, 3, 5, 7, etc.) |
 | `replication.zoneRedundancyMinZones` | integer | min: 1; max: 7 | ZoneRedundancyMinZones is the minimum number of zones required. |
@@ -1161,7 +1161,7 @@ GarageClusterSpec defines the desired state of a GarageCluster. A cluster has tw
 | `storage.nodeLocalPools[].selector.matchLabels` | map of string |  | matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels map is equivalent to an element of matchExpressions, whose key field is "key", the operator is "In", and the values array contains only "value". The requirements are ANDed. |
 | `storage.nodeSelector` | map of string |  | NodeSelector for pod scheduling. |
 | `storage.podAnnotations` | map of string |  | PodAnnotations to add to pods. |
-| `storage.podDisruptionBudget` | object |  | PodDisruptionBudget configures one PDB covering the storage tier, including the default StatefulSet and all node-local pools. |
+| `storage.podDisruptionBudget` | object | validation: minAvailable and maxUnavailable are mutually exclusive | PodDisruptionBudget configures one PDB covering the storage tier, including the default StatefulSet and all node-local pools. |
 | `storage.podDisruptionBudget.enabled` | boolean | default: true | Enabled enables PodDisruptionBudget creation |
 | `storage.podDisruptionBudget.maxUnavailable` | integer or string |  | MaxUnavailable specifies the maximum number of pods that can be unavailable. |
 | `storage.podDisruptionBudget.minAvailable` | integer or string |  | MinAvailable specifies the minimum number of pods that must be available. |

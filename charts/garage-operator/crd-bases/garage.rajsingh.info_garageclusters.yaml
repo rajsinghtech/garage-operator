@@ -1896,6 +1896,13 @@ spec:
                         type: object
                         x-kubernetes-map-type: atomic
                     type: object
+                    x-kubernetes-validations:
+                    - message: clientCertSecretRef and clientKeySecretRef must be
+                        configured together
+                      rule: has(self.clientCertSecretRef) == has(self.clientKeySecretRef)
+                    - message: 'clientCertSecretRef is supported only with api: catalog'
+                      rule: '!has(self.clientCertSecretRef) || !has(self.api) || self.api
+                        != ''agent'''
                   kubernetes:
                     description: Kubernetes configures Kubernetes-based peer discovery
                     properties:
@@ -2125,6 +2132,7 @@ spec:
 
                       Deprecated: MinNodesHealthy is currently a no-op and is ignored by the
                       controller; it will be removed in the next API version.
+                    minimum: 0
                     type: integer
                   redundancyVerification:
                     description: RedundancyVerification configures the FullyReplicated
@@ -2396,6 +2404,9 @@ spec:
                         type: object
                       externalTrafficPolicy:
                         description: ExternalTrafficPolicy for LoadBalancer/NodePort.
+                        enum:
+                        - Cluster
+                        - Local
                         type: string
                       ipFamilies:
                         description: |-
@@ -2498,6 +2509,9 @@ spec:
                       Mutually exclusive with MaxUnavailable.
                     x-kubernetes-int-or-string: true
                 type: object
+                x-kubernetes-validations:
+                - message: minAvailable and maxUnavailable are mutually exclusive
+                  rule: '!(has(self.minAvailable) && has(self.maxUnavailable))'
               podLabels:
                 additionalProperties:
                   type: string
@@ -2651,6 +2665,15 @@ spec:
                             is replaced with each remote gateway pod's ordinal (0, 1, ...).
                             Example: "ottawa-garage-gw-{ordinal}.keiretsu.ts.net:3901"
                           type: string
+                        storageRpcEndpointTemplate:
+                          description: |-
+                            StorageRPCEndpointTemplate is a hostname:port template used by federation
+                            to connect to remote storage pods individually, mirroring
+                            GatewayRPCEndpointTemplate. The literal `{ordinal}` is replaced with each
+                            remote storage pod's ordinal (0, 1, ...).
+
+                            Example: "ottawa-storage-{ordinal}.keiretsu.ts.net:3901"
+                          type: string
                       required:
                       - adminApiEndpoint
                       type: object
@@ -2738,6 +2761,14 @@ spec:
                 required:
                 - factor
                 type: object
+                x-kubernetes-validations:
+                - message: zoneRedundancyMinZones must be set if and only if zoneRedundancyMode
+                    is AtLeast
+                  rule: has(self.zoneRedundancyMinZones) == (has(self.zoneRedundancyMode)
+                    && self.zoneRedundancyMode == 'AtLeast')
+                - message: zoneRedundancyMinZones cannot exceed replication factor
+                  rule: '!has(self.zoneRedundancyMinZones) || self.zoneRedundancyMinZones
+                    <= (has(self.factor) ? self.factor : 3)'
               resources:
                 description: Resources specifies compute resources for Garage pods
                 properties:
@@ -7135,11 +7166,13 @@ spec:
                         x-kubernetes-map-type: atomic
                       name:
                         description: Name of the GarageCluster resource.
+                        maxLength: 253
                         type: string
                       namespace:
                         description: |-
                           Namespace of the GarageCluster. Defaults to the referencing resource's namespace.
                           Cross-namespace references require a GarageReferenceGrant in the target namespace.
+                        maxLength: 63
                         type: string
                     required:
                     - name
@@ -7363,6 +7396,13 @@ spec:
                         type: object
                         x-kubernetes-map-type: atomic
                     type: object
+                    x-kubernetes-validations:
+                    - message: clientCertSecretRef and clientKeySecretRef must be
+                        configured together
+                      rule: has(self.clientCertSecretRef) == has(self.clientKeySecretRef)
+                    - message: 'clientCertSecretRef is supported only with api: catalog'
+                      rule: '!has(self.clientCertSecretRef) || !has(self.api) || self.api
+                        != ''agent'''
                   kubernetes:
                     description: Kubernetes configures Kubernetes-based peer discovery.
                     properties:
@@ -9568,6 +9608,9 @@ spec:
                           pods that must be available.
                         x-kubernetes-int-or-string: true
                     type: object
+                    x-kubernetes-validations:
+                    - message: minAvailable and maxUnavailable are mutually exclusive
+                      rule: '!(has(self.minAvailable) && has(self.maxUnavailable))'
                   podLabels:
                     additionalProperties:
                       type: string
@@ -10408,6 +10451,7 @@ spec:
 
                       Deprecated: MinNodesHealthy is currently a no-op and is ignored by the
                       controller; it will be removed in the next API version.
+                    minimum: 0
                     type: integer
                   redundancyVerification:
                     description: RedundancyVerification configures the FullyReplicated
@@ -10648,6 +10692,9 @@ spec:
                         type: object
                       externalTrafficPolicy:
                         description: ExternalTrafficPolicy for LoadBalancer/NodePort.
+                        enum:
+                        - Cluster
+                        - Local
                         type: string
                       ipFamilies:
                         description: |-
@@ -10934,6 +10981,14 @@ spec:
                 required:
                 - factor
                 type: object
+                x-kubernetes-validations:
+                - message: zoneRedundancyMinZones must be set if and only if zoneRedundancyMode
+                    is AtLeast
+                  rule: has(self.zoneRedundancyMinZones) == (has(self.zoneRedundancyMode)
+                    && self.zoneRedundancyMode == 'AtLeast')
+                - message: zoneRedundancyMinZones cannot exceed replication factor
+                  rule: '!has(self.zoneRedundancyMinZones) || self.zoneRedundancyMinZones
+                    <= (has(self.factor) ? self.factor : 3)'
               s3Api:
                 description: S3API configures the S3-compatible API endpoint
                 properties:
@@ -16225,6 +16280,9 @@ spec:
                           pods that must be available.
                         x-kubernetes-int-or-string: true
                     type: object
+                    x-kubernetes-validations:
+                    - message: minAvailable and maxUnavailable are mutually exclusive
+                      rule: '!(has(self.minAvailable) && has(self.maxUnavailable))'
                   podLabels:
                     additionalProperties:
                       type: string
