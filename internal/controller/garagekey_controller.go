@@ -94,6 +94,7 @@ func (r *GarageKeyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		}
 		return ctrl.Result{}, err
 	}
+	ctx = withPersistedStatus(ctx, key.Status.DeepCopy())
 	if key.DeletionTimestamp.IsZero() {
 		if err := garagev1beta1.ValidateGarageKeySpec(key); err != nil {
 			return r.updateStatus(ctx, key, PhaseFailed, err)
@@ -182,8 +183,11 @@ func (r *GarageKeyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			ObservedGeneration: key.Generation,
 		})
 		key.Status.Phase = PhasePending
-		if err := UpdateStatusWithRetry(ctx, r.Client, key); err != nil {
-			return ctrl.Result{}, err
+		// Skip the write when this wait is already recorded (see updateStatusWaiting).
+		if !statusUnchangedSinceRead(ctx, &key.Status) {
+			if err := UpdateStatusWithRetry(ctx, r.Client, key); err != nil {
+				return ctrl.Result{}, err
+			}
 		}
 		return ctrl.Result{RequeueAfter: RequeueAfterUnhealthy}, nil
 	}
@@ -237,7 +241,7 @@ func (r *GarageKeyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	}
 
 	// Reconcile the key
-	secretAccessKey, keyErr := r.reconcileKey(ctx, key, cluster, garageClient)
+	secretAccessKey, keySnapshot, keyErr := r.reconcileKey(ctx, key, cluster, garageClient)
 
 	// Transient connectivity errors (DNS not ready, connection refused) are
 	// expected while the cluster Service is being created. Treat them as a
@@ -270,7 +274,7 @@ func (r *GarageKeyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		return r.updateStatus(ctx, key, PhaseFailed, keyErr)
 	}
 
-	return r.updateStatusFromGarage(ctx, key, garageClient)
+	return r.updateStatusFromGarage(ctx, key, garageClient, keySnapshot)
 }
 
 func isCOSIManagedShadowKey(key *garagev1beta1.GarageKey) bool {
@@ -311,16 +315,21 @@ func (r *GarageKeyReconciler) cleanupCOSIManagedShadowCredentials(ctx context.Co
 	return nil
 }
 
-func (r *GarageKeyReconciler) reconcileKey(ctx context.Context, key *garagev1beta1.GarageKey, cluster *garagev1beta2.GarageCluster, garageClient *garage.Client) (string, error) {
+// reconcileKey converges the Garage key and its bucket permissions. The second
+// result is the Garage key as it stands after this pass when that is known
+// without another read, so updateStatusFromGarage can reuse it; it is nil when
+// this pass changed the key (UpdateKey, AllowBucketKey or DenyBucketKey) or
+// could not tell.
+func (r *GarageKeyReconciler) reconcileKey(ctx context.Context, key *garagev1beta1.GarageKey, cluster *garagev1beta2.GarageCluster, garageClient *garage.Client) (string, *garage.Key, error) {
 	keyName := key.Name
 	if key.Spec.Name != "" {
 		keyName = key.Spec.Name
 	}
 
 	previousAccessKeyID := key.Status.AccessKeyID
-	garageKey, secretAccessKey, err := r.getOrCreateKey(ctx, key, cluster, garageClient, keyName)
+	garageKey, secretAccessKey, unchanged, err := r.getOrCreateKey(ctx, key, cluster, garageClient, keyName)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 
 	key.Status.AccessKeyID = garageKey.AccessKeyID
@@ -330,28 +339,31 @@ func (r *GarageKeyReconciler) reconcileKey(ctx context.Context, key *garagev1bet
 	// used when Garage retains a tombstone for the deterministic ID.
 	if key.Status.AccessKeyID != previousAccessKeyID {
 		if err := UpdateStatusWithRetry(ctx, r.Client, key); err != nil {
-			return secretAccessKey, fmt.Errorf("failed to persist Garage access key ID: %w", err)
+			return secretAccessKey, nil, fmt.Errorf("failed to persist Garage access key ID: %w", err)
 		}
 	}
 
-	if err := r.reconcileManagedBucketPermissions(ctx, key, garageClient, garageKey); err != nil {
-		return secretAccessKey, err
+	permissionsUnchanged, err := r.reconcileManagedBucketPermissions(ctx, key, garageClient, garageKey)
+	if err != nil {
+		return secretAccessKey, nil, err
 	}
-
-	return secretAccessKey, nil
+	if !unchanged || !permissionsUnchanged || garageKey.AccessKeyID != key.Status.AccessKeyID {
+		return secretAccessKey, nil, nil
+	}
+	return secretAccessKey, garageKey, nil
 }
 
-func (r *GarageKeyReconciler) getOrCreateKey(ctx context.Context, key *garagev1beta1.GarageKey, cluster *garagev1beta2.GarageCluster, garageClient *garage.Client, keyName string) (*garage.Key, string, error) {
+func (r *GarageKeyReconciler) getOrCreateKey(ctx context.Context, key *garagev1beta1.GarageKey, cluster *garagev1beta2.GarageCluster, garageClient *garage.Client, keyName string) (*garage.Key, string, bool, error) {
 	log := logf.FromContext(ctx)
 
 	// COSI persists status.accessKeyId before its remote write. The annotation is
 	// a handoff consistency check, never independent authority to adopt a key.
 	if cosiAccountID := key.Annotations[garagev1beta1.AnnotationCOSIAccountID]; cosiAccountID != "" {
 		if key.Status.AccessKeyID == "" {
-			return nil, "", fmt.Errorf("refusing COSI-annotated account ID %q without controller-owned status.accessKeyId", cosiAccountID)
+			return nil, "", false, fmt.Errorf("refusing COSI-annotated account ID %q without controller-owned status.accessKeyId", cosiAccountID)
 		}
 		if key.Status.AccessKeyID != cosiAccountID {
-			return nil, "", fmt.Errorf("COSI-annotated account ID %q disagrees with status.accessKeyId %q", cosiAccountID, key.Status.AccessKeyID)
+			return nil, "", false, fmt.Errorf("COSI-annotated account ID %q disagrees with status.accessKeyId %q", cosiAccountID, key.Status.AccessKeyID)
 		}
 	}
 
@@ -362,37 +374,43 @@ func (r *GarageKeyReconciler) getOrCreateKey(ctx context.Context, key *garagev1b
 			ShowSecretKey: true,
 		})
 		if err == nil {
-			if err := r.updateKeyIfNeeded(ctx, key, garageClient, existing); err != nil {
-				return nil, "", err
+			updated, err := r.updateKeyIfNeeded(ctx, key, garageClient, existing)
+			if err != nil {
+				return nil, "", false, err
 			}
 			if existing.SecretAccessKey == "" {
 				log.V(1).Info("Garage did not return secret key despite showSecretKey=true; checking durable credential sources",
 					"accessKeyId", existing.AccessKeyID)
 				existing.SecretAccessKey = r.recoverSecretAccessKey(ctx, key, cluster, existing.AccessKeyID)
 			}
-			return existing, existing.SecretAccessKey, nil
+			// UpdateKey answers with the key as stored after the update but without
+			// the secret (Garage v2.6.0 src/api/admin/key.rs:200-203 passes
+			// show_secret=false to key_info_results), so an updated key is reported
+			// as changed and the status projection reads it again.
+			return existing, existing.SecretAccessKey, !updated, nil
 		}
 		// If key was not found (404), it was deleted externally - we can recreate it
 		// For any other error (network, timeout, etc.), return the error to retry later
 		// This prevents creating duplicate keys on transient failures
 		if !garage.IsNotFound(err) {
-			return nil, "", fmt.Errorf("failed to get existing key %s: %w", key.Status.AccessKeyID, err)
+			return nil, "", false, fmt.Errorf("failed to get existing key %s: %w", key.Status.AccessKeyID, err)
 		}
 		if key.Annotations[garagev1beta1.AnnotationCOSIAccountID] != "" {
-			return nil, "", fmt.Errorf("COSI-bound key ID %s no longer exists; refusing deterministic or import replacement creation", key.Status.AccessKeyID)
+			return nil, "", false, fmt.Errorf("COSI-bound key ID %s no longer exists; refusing deterministic or import replacement creation", key.Status.AccessKeyID)
 		}
 		log.Info("Key not found in Garage, will recreate from an explicit or deterministic identity", "accessKeyId", key.Status.AccessKeyID)
 	}
 
 	if key.Spec.ImportKey != nil {
 		imported, secretKey, err := r.importKey(ctx, key, garageClient, keyName)
-		return imported, secretKey, annotateImportKeyRejection(err, cluster)
+		return imported, secretKey, false, annotateImportKeyRejection(err, cluster)
 	}
 
 	// Always use deterministic key derivation: derive (access_key_id, secret_access_key)
 	// from the cluster's RPC secret (user-provided for federation, auto-generated otherwise).
 	// This guarantees idempotent creation regardless of how many operators are running.
-	return r.createOrAdoptDeterministic(ctx, key, cluster, garageClient, keyName)
+	created, secretKey, err := r.createOrAdoptDeterministic(ctx, key, cluster, garageClient, keyName)
+	return created, secretKey, false, err
 }
 
 // recoverSecretAccessKey returns credential material only when this
@@ -718,7 +736,7 @@ func (r *GarageKeyReconciler) createOrAdoptDeterministic(ctx context.Context, ke
 		legacy, lookupErr := garageClient.GetKey(ctx, garage.GetKeyRequest{ID: legacyID, ShowSecretKey: true})
 		if lookupErr == nil {
 			if legacy.AccessKeyID == legacyID && legacy.SecretAccessKey == legacySecret {
-				if err := r.updateKeyIfNeeded(ctx, key, garageClient, legacy); err != nil {
+				if _, err := r.updateKeyIfNeeded(ctx, key, garageClient, legacy); err != nil {
 					return nil, "", err
 				}
 				return legacy, legacySecret, nil
@@ -759,7 +777,7 @@ func (r *GarageKeyReconciler) createOrAdoptDeterministic(ctx context.Context, ke
 			if existing.AccessKeyID != accessKeyID || existing.SecretAccessKey != secretKey {
 				return nil, "", fmt.Errorf("deterministic key ID %s already exists with different key material", accessKeyID)
 			}
-			if err := r.updateKeyIfNeeded(ctx, key, garageClient, existing); err != nil {
+			if _, err := r.updateKeyIfNeeded(ctx, key, garageClient, existing); err != nil {
 				return nil, "", err
 			}
 			log.Info("Key already exists (created by another operator), adopting", "accessKeyId", accessKeyID)
@@ -802,7 +820,9 @@ func legacyDeterministicKeyName(key *garagev1beta1.GarageKey, keyName string) st
 	return keyName
 }
 
-func (r *GarageKeyReconciler) updateKeyIfNeeded(ctx context.Context, key *garagev1beta1.GarageKey, garageClient *garage.Client, garageKey *garage.Key) error {
+// updateKeyIfNeeded sends UpdateKey when the key's name, expiry or
+// createBucket permission differs from the spec. It reports whether it did.
+func (r *GarageKeyReconciler) updateKeyIfNeeded(ctx context.Context, key *garagev1beta1.GarageKey, garageClient *garage.Client, garageKey *garage.Key) (bool, error) {
 	needsUpdate := false
 	updateReq := garage.UpdateKeyRequest{ID: garageKey.AccessKeyID}
 	desiredName := key.Name
@@ -845,16 +865,18 @@ func (r *GarageKeyReconciler) updateKeyIfNeeded(ctx context.Context, key *garage
 
 	if needsUpdate {
 		if _, err := garageClient.UpdateKey(ctx, updateReq); err != nil {
-			return fmt.Errorf("failed to update key: %w", err)
+			return false, fmt.Errorf("failed to update key: %w", err)
 		}
 	}
-	return nil
+	return needsUpdate, nil
 }
 
 // reconcileManagedBucketPermissions converges the exact union of permissions
 // declared from GarageKey and GarageBucket resources. It targets only current
 // or previously operator-managed relations, preserving unrelated manual grants.
-func (r *GarageKeyReconciler) reconcileManagedBucketPermissions(ctx context.Context, key *garagev1beta1.GarageKey, garageClient *garage.Client, garageKey *garage.Key) error {
+// It reports whether garageKey still describes the key afterwards, that is,
+// whether no AllowBucketKey or DenyBucketKey was sent for it.
+func (r *GarageKeyReconciler) reconcileManagedBucketPermissions(ctx context.Context, key *garagev1beta1.GarageKey, garageClient *garage.Client, garageKey *garage.Key) (bool, error) {
 	current := make(map[string]garage.BucketKeyPerms, len(garageKey.Buckets))
 	for _, b := range garageKey.Buckets {
 		current[b.ID] = b.Permissions
@@ -871,10 +893,11 @@ func (r *GarageKeyReconciler) reconcileManagedBucketPermissions(ctx context.Cont
 	// but they may have contributed a previously managed grant, so no managed
 	// grant is narrowed or revoked while any entry is unresolved.
 	var unresolved []string
+	permissionsChanged := false
 
 	bucketList := &garagev1beta1.GarageBucketList{}
 	if err := r.List(ctx, bucketList); err != nil {
-		return fmt.Errorf("listing buckets for permission union: %w", err)
+		return false, fmt.Errorf("listing buckets for permission union: %w", err)
 	}
 
 	// A cross-namespace cluster grant only reaches buckets backed by a
@@ -890,7 +913,7 @@ func (r *GarageKeyReconciler) reconcileManagedBucketPermissions(ctx context.Cont
 	if scopeErr != nil && !garagev1beta1.IsReferenceGrantDenied(scopeErr) {
 		failure := fmt.Sprintf("resolving GarageReferenceGrant bucketScope: %v", scopeErr)
 		setKeyPermissionsReconcileFailure(key, []string{failure})
-		return fmt.Errorf("failed to reconcile bucket permissions: %s", failure)
+		return false, fmt.Errorf("failed to reconcile bucket permissions: %s", failure)
 	}
 	referencedScope := scope != garagev1beta1.GrantBucketScopeCluster
 	scopeDenied := func(detail string) string {
@@ -903,7 +926,7 @@ func (r *GarageKeyReconciler) reconcileManagedBucketPermissions(ctx context.Cont
 	if allBucketsAllowed {
 		buckets, err := garageClient.ListBuckets(ctx)
 		if err != nil {
-			return fmt.Errorf("failed to list buckets for allBuckets permissions: %w", err)
+			return false, fmt.Errorf("failed to list buckets for allBuckets permissions: %w", err)
 		}
 		p := garage.BucketKeyPerms{Read: key.Spec.AllBuckets.Read, Write: key.Spec.AllBuckets.Write, Owner: key.Spec.AllBuckets.Owner}
 		for _, b := range buckets {
@@ -1048,7 +1071,7 @@ func (r *GarageKeyReconciler) reconcileManagedBucketPermissions(ctx context.Cont
 		key.Status.ManagedBucketGrants = reservedManaged
 		key.Status.ClusterWide = reservedClusterWide
 		if err := r.Status().Update(ctx, key); err != nil {
-			return fmt.Errorf("failed to reserve managed bucket grants: %w", err)
+			return false, fmt.Errorf("failed to reserve managed bucket grants: %w", err)
 		}
 	}
 
@@ -1056,7 +1079,11 @@ func (r *GarageKeyReconciler) reconcileManagedBucketPermissions(ctx context.Cont
 		holdManagedGrantsWhileUnresolved(desired, targets, current, unauthorizedTargets)
 	}
 	for bucketID := range targets {
-		if err := reconcileExactBucketKeyPermissions(ctx, garageClient, bucketID, garageKey.AccessKeyID, current[bucketID], desired[bucketID]); err != nil {
+		changed, err := reconcileExactBucketKeyPermissions(ctx, garageClient, bucketID, garageKey.AccessKeyID, current[bucketID], desired[bucketID])
+		if changed {
+			permissionsChanged = true
+		}
+		if err != nil {
 			permissionErrors = append(permissionErrors, fmt.Sprintf("%s: %v", bucketID, err))
 		}
 	}
@@ -1065,7 +1092,7 @@ func (r *GarageKeyReconciler) reconcileManagedBucketPermissions(ctx context.Cont
 		if len(permissionDenials) == 0 && len(scopeDenials) == 0 {
 			setKeyPermissionsReconcileFailure(key, permissionErrors)
 		}
-		return fmt.Errorf("failed to reconcile bucket permissions: %v", permissionErrors)
+		return false, fmt.Errorf("failed to reconcile bucket permissions: %v", permissionErrors)
 	}
 	permissionConditionChanged = setKeyPermissionsCondition(key, permissionDenials, scopeDenials)
 	r.recordBucketScopeDenials(key, scopeDenials, permissionConditionChanged)
@@ -1077,10 +1104,10 @@ func (r *GarageKeyReconciler) reconcileManagedBucketPermissions(ctx context.Cont
 		key.Status.ManagedBucketGrants = keyManaged
 		key.Status.ClusterWide = desiredClusterWide
 		if err := r.Status().Update(ctx, key); err != nil {
-			return fmt.Errorf("failed to persist managed bucket grants: %w", err)
+			return false, fmt.Errorf("failed to persist managed bucket grants: %w", err)
 		}
 	}
-	return nil
+	return !permissionsChanged, nil
 }
 
 // holdManagedGrantsWhileUnresolved makes the permission pass add-only for
@@ -1913,8 +1940,13 @@ func (r *GarageKeyReconciler) updateStatusWaiting(ctx context.Context, key *gara
 		Message:            waitingForClusterMessage(cause),
 		ObservedGeneration: key.Generation,
 	})
-	if statusErr := UpdateStatusWithRetry(ctx, r.Client, key); statusErr != nil {
-		return ctrl.Result{}, statusErr
+	// A key does not watch its GarageCluster, so this wait re-runs every
+	// RequeueAfterUnhealthy. Skip the write when the wait is already recorded:
+	// the primary watch is unfiltered, and a no-op write would wake it again.
+	if !statusUnchangedSinceRead(ctx, &key.Status) {
+		if statusErr := UpdateStatusWithRetry(ctx, r.Client, key); statusErr != nil {
+			return ctrl.Result{}, statusErr
+		}
 	}
 	return ctrl.Result{RequeueAfter: RequeueAfterUnhealthy}, nil
 }
@@ -1941,6 +1973,13 @@ func (r *GarageKeyReconciler) updateStatus(ctx context.Context, key *garagev1bet
 		})
 	}
 
+	// Failures and waits retry on RequeueAfterError; when the recorded status
+	// already says exactly this, rewriting it only bumps resourceVersion and
+	// wakes the unfiltered primary watch. Success paths that return no requeue
+	// keep writing unconditionally.
+	if err != nil && statusUnchangedSinceRead(ctx, &key.Status) {
+		return ctrl.Result{RequeueAfter: RequeueAfterError}, nil
+	}
 	if statusErr := UpdateStatusWithRetry(ctx, r.Client, key); statusErr != nil {
 		return ctrl.Result{}, statusErr
 	}
@@ -1951,12 +1990,19 @@ func (r *GarageKeyReconciler) updateStatus(ctx context.Context, key *garagev1bet
 	return ctrl.Result{}, nil
 }
 
-func (r *GarageKeyReconciler) updateStatusFromGarage(ctx context.Context, key *garagev1beta1.GarageKey, garageClient *garage.Client) (ctrl.Result, error) {
+// updateStatusFromGarage projects the Garage key into status. reconcileSnapshot
+// is the key read earlier in this same pass when nothing since then changed it;
+// nil makes this read GetKeyInfo itself.
+func (r *GarageKeyReconciler) updateStatusFromGarage(ctx context.Context, key *garagev1beta1.GarageKey, garageClient *garage.Client, reconcileSnapshot *garage.Key) (ctrl.Result, error) {
 	if key.Status.AccessKeyID == "" {
 		return r.updateStatus(ctx, key, "Pending", nil)
 	}
 
-	garageKey, err := garageClient.GetKey(ctx, garage.GetKeyRequest{ID: key.Status.AccessKeyID})
+	garageKey := reconcileSnapshot
+	var err error
+	if garageKey == nil {
+		garageKey, err = garageClient.GetKey(ctx, garage.GetKeyRequest{ID: key.Status.AccessKeyID})
+	}
 	if err != nil {
 		if isTransientConnectivityError(err) {
 			return r.updateStatusWaiting(ctx, key, err)

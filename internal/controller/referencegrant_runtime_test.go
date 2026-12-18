@@ -453,7 +453,7 @@ func TestGarageKeyReconcileSkipsDeniedCrossNamespaceBucket(t *testing.T) {
 	defer server.Close()
 
 	r := &GarageKeyReconciler{Client: c, Scheme: scheme}
-	if err := r.reconcileManagedBucketPermissions(t.Context(), key, garage.NewClient(server.URL, "token"),
+	if _, err := r.reconcileManagedBucketPermissions(t.Context(), key, garage.NewClient(server.URL, "token"),
 		&garage.Key{AccessKeyID: keyID}); err != nil {
 		t.Fatalf("reconcileManagedBucketPermissions: %v", err)
 	}
@@ -527,7 +527,7 @@ func TestGarageKeyReconcileKeepsExplicitBucketDenialFatal(t *testing.T) {
 	defer server.Close()
 
 	r := &GarageKeyReconciler{Client: c, Scheme: scheme}
-	err := r.reconcileManagedBucketPermissions(t.Context(), key, garage.NewClient(server.URL, "token"),
+	_, err := r.reconcileManagedBucketPermissions(t.Context(), key, garage.NewClient(server.URL, "token"),
 		&garage.Key{AccessKeyID: keyID, Buckets: []garage.KeyBucket{{
 			ID: bucketID, Permissions: garage.BucketKeyPerms{Read: true},
 		}}})
@@ -579,7 +579,7 @@ func TestGarageKeyReconcileKeepsReferenceGrantReadErrorsFatal(t *testing.T) {
 		Scheme:              scheme,
 	}
 
-	err := r.reconcileManagedBucketPermissions(t.Context(), key, garage.NewClient("http://127.0.0.1:1", "token"),
+	_, err := r.reconcileManagedBucketPermissions(t.Context(), key, garage.NewClient("http://127.0.0.1:1", "token"),
 		&garage.Key{AccessKeyID: keyID})
 	if err == nil || !strings.Contains(err.Error(), "failed to list GarageReferenceGrants") {
 		t.Fatalf("error = %v, want fatal grant-evaluation error", err)
@@ -665,7 +665,7 @@ func TestGrantRemovalRevokesPreviouslyManagedKeyPermission(t *testing.T) {
 		ID: bucketID, Permissions: garage.BucketKeyPerms{Read: true},
 	}}}
 
-	err := (&GarageKeyReconciler{Client: c}).reconcileManagedBucketPermissions(t.Context(), key, garage.NewClient(server.URL, "token"), garageKey)
+	_, err := (&GarageKeyReconciler{Client: c}).reconcileManagedBucketPermissions(t.Context(), key, garage.NewClient(server.URL, "token"), garageKey)
 	if err == nil || !strings.Contains(err.Error(), "GarageReferenceGrant") {
 		t.Fatalf("error=%v, want authorization failure after cleanup", err)
 	}
@@ -809,7 +809,7 @@ func TestKeyPermissionReservationsSurviveAllowThenSpecRemoval(t *testing.T) {
 			defer server.Close()
 			r := &GarageKeyReconciler{Client: c}
 			garageKey := &garage.Key{AccessKeyID: keyID}
-			if err := r.reconcileManagedBucketPermissions(t.Context(), key, garage.NewClient(server.URL, "token"), garageKey); err != nil {
+			if _, err := r.reconcileManagedBucketPermissions(t.Context(), key, garage.NewClient(server.URL, "token"), garageKey); err != nil {
 				t.Fatal(err)
 			}
 			if allowCalls != 1 {
@@ -825,7 +825,7 @@ func TestKeyPermissionReservationsSurviveAllowThenSpecRemoval(t *testing.T) {
 				t.Fatal(err)
 			}
 			garageKey.Buckets = []garage.KeyBucket{{ID: bucketID, Permissions: garage.BucketKeyPerms{Read: true}}}
-			if err := r.reconcileManagedBucketPermissions(t.Context(), fresh, garage.NewClient(server.URL, "token"), garageKey); err != nil {
+			if _, err := r.reconcileManagedBucketPermissions(t.Context(), fresh, garage.NewClient(server.URL, "token"), garageKey); err != nil {
 				t.Fatal(err)
 			}
 			if denyCalls != 1 || !test.isReleased(fresh) {

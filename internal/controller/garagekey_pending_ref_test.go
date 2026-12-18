@@ -64,7 +64,7 @@ func TestReconcileManagedBucketPermissions_PendingBucketRefDoesNotBlockOtherGran
 	existing := &garage.Key{AccessKeyID: keyID, Buckets: []garage.KeyBucket{{
 		ID: oldBucketID, Permissions: garage.BucketKeyPerms{Read: true},
 	}}}
-	err := r.reconcileManagedBucketPermissions(context.Background(), key, garage.NewClient(srv.URL, "tok"), existing)
+	_, err := r.reconcileManagedBucketPermissions(context.Background(), key, garage.NewClient(srv.URL, "tok"), existing)
 	if err == nil || !strings.Contains(err.Error(), "waiting for bucket deleted-bucket") {
 		t.Fatalf("err=%v, want the pending bucketRef reported", err)
 	}

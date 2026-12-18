@@ -127,6 +127,7 @@ func (r *GarageBucketReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		}
 		return ctrl.Result{}, err
 	}
+	ctx = withPersistedStatus(ctx, bucket.Status.DeepCopy())
 	if !bucket.DeletionTimestamp.IsZero() {
 		// Clear the series before finalization. A reconcile that started just
 		// before deletion can still reach updateStatusFromGarage after this
@@ -1153,7 +1154,7 @@ func (r *GarageBucketReconciler) reconcileKeyPermissions(ctx context.Context, bu
 		holdManagedGrantsWhileUnresolved(desired, targets, currentPerms, unauthorizedTargets)
 	}
 	for accessKeyID := range targets {
-		if err := reconcileExactBucketKeyPermissions(ctx, garageClient, bucketID, accessKeyID, currentPerms[accessKeyID], desired[accessKeyID]); err != nil {
+		if _, err := reconcileExactBucketKeyPermissions(ctx, garageClient, bucketID, accessKeyID, currentPerms[accessKeyID], desired[accessKeyID]); err != nil {
 			log.Error(err, "Failed to reconcile exact key permissions", "accessKeyId", accessKeyID, "bucketId", bucketID)
 			permissionErrors = append(permissionErrors, fmt.Sprintf("%s: %v", accessKeyID, err))
 		}
@@ -1251,15 +1252,20 @@ func mergeBucketPerms(a, b garage.BucketKeyPerms) garage.BucketKeyPerms {
 	return garage.BucketKeyPerms{Read: a.Read || b.Read, Write: a.Write || b.Write, Owner: a.Owner || b.Owner}
 }
 
-func reconcileExactBucketKeyPermissions(ctx context.Context, garageClient *garage.Client, bucketID, accessKeyID string, current, desired garage.BucketKeyPerms) error {
+// reconcileExactBucketKeyPermissions makes the key's permissions on the bucket
+// exactly desired. It reports whether it sent AllowBucketKey or DenyBucketKey,
+// including when that request then failed.
+func reconcileExactBucketKeyPermissions(ctx context.Context, garageClient *garage.Client, bucketID, accessKeyID string, current, desired garage.BucketKeyPerms) (bool, error) {
 	deny := garage.BucketKeyPerms{
 		Read:  current.Read && !desired.Read,
 		Write: current.Write && !desired.Write,
 		Owner: current.Owner && !desired.Owner,
 	}
+	changed := false
 	if deny != (garage.BucketKeyPerms{}) {
+		changed = true
 		if _, err := garageClient.DenyBucketKey(ctx, garage.DenyBucketKeyRequest{BucketID: bucketID, AccessKeyID: accessKeyID, Permissions: deny}); err != nil && !garage.IsNotFound(err) {
-			return fmt.Errorf("deny permissions: %w", err)
+			return changed, fmt.Errorf("deny permissions: %w", err)
 		}
 	}
 	allow := garage.BucketKeyPerms{
@@ -1268,11 +1274,12 @@ func reconcileExactBucketKeyPermissions(ctx context.Context, garageClient *garag
 		Owner: desired.Owner && !current.Owner,
 	}
 	if allow != (garage.BucketKeyPerms{}) {
+		changed = true
 		if _, err := garageClient.AllowBucketKey(ctx, garage.AllowBucketKeyRequest{BucketID: bucketID, AccessKeyID: accessKeyID, Permissions: allow}); err != nil {
-			return fmt.Errorf("allow permissions: %w", err)
+			return changed, fmt.Errorf("allow permissions: %w", err)
 		}
 	}
-	return nil
+	return changed, nil
 }
 
 func sameClusterForBucketAndKey(bucket *garagev1beta1.GarageBucket, key *garagev1beta1.GarageKey) bool {
@@ -1680,6 +1687,12 @@ func (r *GarageBucketReconciler) updateStatusWaiting(ctx context.Context, bucket
 		Message:            msgWaitingForCluster,
 		ObservedGeneration: bucket.Generation,
 	})
+	// A bucket does not watch its GarageCluster, so this wait re-runs every
+	// RequeueAfterUnhealthy. Skip the write when the wait is already recorded:
+	// the primary watch is unfiltered, and a no-op write would wake it again.
+	if statusUnchangedSinceRead(ctx, &bucket.Status) {
+		return ctrl.Result{RequeueAfter: RequeueAfterUnhealthy}, nil
+	}
 	if statusErr := UpdateStatusWithRetry(ctx, r.Client, bucket); statusErr != nil {
 		return ctrl.Result{}, statusErr
 	}
@@ -1703,6 +1716,13 @@ func (r *GarageBucketReconciler) updateStatus(ctx context.Context, bucket *garag
 		})
 	}
 
+	// Failures and waits retry on RequeueAfterError; when the recorded status
+	// already says exactly this, rewriting it only bumps resourceVersion and
+	// wakes the unfiltered primary watch. Success paths that return no requeue
+	// keep writing unconditionally.
+	if err != nil && statusUnchangedSinceRead(ctx, &bucket.Status) {
+		return ctrl.Result{RequeueAfter: RequeueAfterError}, nil
+	}
 	if statusErr := UpdateStatusWithRetry(ctx, r.Client, bucket); statusErr != nil {
 		return ctrl.Result{}, statusErr
 	}

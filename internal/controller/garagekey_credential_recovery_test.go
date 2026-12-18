@@ -79,7 +79,7 @@ func TestGetOrCreateKeyRecoversExactDeterministicSecretWhenGarageOmitsIt(t *test
 	}))
 	defer server.Close()
 
-	got, secret, err := reconciler.getOrCreateKey(context.Background(), key, cluster, garage.NewClient(server.URL, "token"), key.Name)
+	got, secret, _, err := reconciler.getOrCreateKey(context.Background(), key, cluster, garage.NewClient(server.URL, "token"), key.Name)
 	if err != nil {
 		t.Fatal(err)
 	}

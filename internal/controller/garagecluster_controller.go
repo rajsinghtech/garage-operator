@@ -4393,6 +4393,7 @@ func (r *GarageClusterReconciler) updateStatus(ctx context.Context, cluster *gar
 
 func (r *GarageClusterReconciler) updateStatusFromCluster(ctx context.Context, cluster *garagev1beta2.GarageCluster) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
+	persistedStatus := cluster.Status.DeepCopy()
 	scale, err := r.observeGarageClusterScale(ctx, cluster)
 	if err != nil {
 		return r.updateStatus(ctx, cluster, PhaseUnknown, fmt.Errorf(
@@ -4905,8 +4906,14 @@ func (r *GarageClusterReconciler) updateStatusFromCluster(ctx context.Context, c
 	// rollout/factor-migration writers own adjacent transaction fields. Preserve
 	// those fields and their conditions from the freshly fetched object on a
 	// conflict instead of rewinding them with this reconcile's stale snapshot.
-	if err := writeComputedClusterStatus(ctx, r.Client, cluster, redundancyBase); err != nil {
-		return ctrl.Result{}, err
+	// Skip the write when the projection equals the status this pass started
+	// from. Every path below schedules its own requeue, so nothing depends on
+	// the write. Connected remoteClusters refresh lastSeen on each pass, so a
+	// federated cluster still writes whenever that timestamp moves.
+	if !equality.Semantic.DeepEqual(persistedStatus, &cluster.Status) {
+		if err := writeComputedClusterStatus(ctx, r.Client, cluster, redundancyBase); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	// A ready workload without a successful live health observation is still

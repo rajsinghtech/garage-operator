@@ -164,7 +164,8 @@ func newKeyScopeEnv(t *testing.T, key *garagev1beta1.GarageKey, objects ...clien
 
 func (e *keyScopeEnv) reconcile(t *testing.T, remote ...garage.KeyBucket) error {
 	t.Helper()
-	return e.r.reconcileManagedBucketPermissions(t.Context(), e.key, e.client, &garage.Key{AccessKeyID: scopeKeyID, Buckets: remote})
+	_, err := e.r.reconcileManagedBucketPermissions(t.Context(), e.key, e.client, &garage.Key{AccessKeyID: scopeKeyID, Buckets: remote})
+	return err
 }
 
 func tenantKey(perms []garagev1beta1.BucketPermission, all *garagev1beta1.AllBucketsPermission) *garagev1beta1.GarageKey {
