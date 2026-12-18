@@ -29,7 +29,7 @@ flowchart LR
   G -. authorizes .-> K
 ```
 
-The API group is `garage.rajsingh.info`. `GarageCluster` is served as `v1beta2` and the deprecated `v1beta1`; the other operator CRDs are currently `v1beta1`.
+The API group is `garage.rajsingh.info`. `GarageCluster` is served as `v1beta2` (`v1beta1` is an unserved stub since `v0.10.0`); the other operator CRDs are `v1beta1`.
 
 ## Controllers and ownership
 

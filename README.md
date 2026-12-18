@@ -55,7 +55,7 @@ helm install garage-operator oci://ghcr.io/rajsinghtech/charts/garage-operator \
   --create-namespace
 ```
 
-Setting `--set webhooks.enabled=false` skips cert-manager, but it removes the admission safety checks and v1beta1 conversion. Use it only for local development or simple v1beta2 installs on `EmptyDir`. Node-local pools and operator-managed PVCs don't work without webhooks. See [Installation](docs/getting-started/installation.md) for the details, namespace-scoped installs and raw manifests.
+Setting `--set webhooks.enabled=false` skips cert-manager, but it removes the admission safety checks and API conversion. Use it only for local development or simple v1beta2 installs on `EmptyDir`. Node-local pools and operator-managed PVCs don't work without webhooks. See [Installation](docs/getting-started/installation.md) for the details, namespace-scoped installs and raw manifests.
 
 ### Verifying release artifacts
 
@@ -106,21 +106,16 @@ kubectl get garagecluster garage -o jsonpath='{.status.buildInfo.version}'
 
 ## API versions
 
-`GarageCluster` is served as two versions. Every other resource is `v1beta1`.
+Since `v0.10.0`, `GarageCluster` is served only as `v1beta2`. Every other resource is `v1beta1`.
 
 | Version | Status | Shape |
 |---|---|---|
 | `garage.rajsingh.info/v1beta2` | Current, and the storage version | Tiers: `spec.storage` and/or `spec.gateway` |
-| `garage.rajsingh.info/v1beta1` | Deprecated, still served | Flat: `spec.replicas`, `spec.gateway: bool` |
+| `garage.rajsingh.info/v1beta1` | Not served since `v0.10.0` (unserved stub kept in the CRD) | Flat: `spec.replicas`, `spec.gateway: bool` |
 
-A conversion webhook translates in both directions, so existing v1beta1 manifests keep working. Write new clusters as v1beta2.
+The `v1beta1` version stays in the CRD as an unserved stub, and the conversion webhook stays enabled, so clusters stored in etcd keep converting on upgrade. Requests that use `v1beta1` `GarageCluster` manifests are rejected, so move them to `v1beta2`. [Upgrading from v0.9.x to v0.10.0](MIGRATION.md#upgrading-from-v09x-to-v0100) shows the before and after.
 
-The v1beta1 view of a cluster is lossy in two cases, so use v1beta2 for these:
-
-- A cluster with both `storage` and `gateway` has no v1beta1 equivalent. Read as v1beta1, it shows only the storage tier.
-- `spec.storage.nodeLocalPools` exists only in v1beta2. A v1beta1 read and write round trip preserves it, but v1beta1 clients can't edit it.
-
-`kubectl scale` works on a cluster with an Auto-managed default storage group. It changes `.spec.storage.replicas` on v1beta2 and `.spec.replicas` on v1beta1. Manual shapes and gateway-only v1beta2 clusters have no scalable group. [API versions](docs/concepts/api-versions.md) has the details and the planned deprecations.
+`kubectl scale` works on a cluster with an Auto-managed default storage group and changes `.spec.storage.replicas`. Manual shapes and gateway-only clusters have no scalable group. [API versions](docs/concepts/api-versions.md) has the details and the planned deprecations.
 
 ## Quick start
 

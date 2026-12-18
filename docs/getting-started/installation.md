@@ -38,7 +38,7 @@ The chart installs the CRDs and keeps them when you uninstall. By default it als
 - restrictive pod security settings for the operator
 
 !!! danger "Don't disable webhooks for production storage"
-    `webhooks.enabled=false` removes the admission checks and the v1beta1 conversion. Use it only for local development or simple v1beta2 experiments on `EmptyDir`. It doesn't work with node-local pools, operator-managed PVCs, PVC-backed rollouts and recovery, or prepared storage deletion.
+    `webhooks.enabled=false` removes the admission checks and API conversion. Use it only for local development or simple v1beta2 experiments on `EmptyDir`. It doesn't work with node-local pools, operator-managed PVCs, PVC-backed rollouts and recovery, or prepared storage deletion.
 
 ## Verify the installation
 

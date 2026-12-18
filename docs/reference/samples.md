@@ -18,10 +18,12 @@ Runnable examples live under [`config/samples/`](https://github.com/rajsinghtech
 | [`garage_v1beta2_garagecluster_kubernetes_discovery.yaml`](https://github.com/rajsinghtech/garage-operator/blob/main/config/samples/garage_v1beta2_garagecluster_kubernetes_discovery.yaml) | Garage-native Kubernetes discovery: the namespaced Role and RoleBinding the pods need and a cluster with `skipCRD: true`; apply [`discovery/garagenodes.deuxfleurs.fr.crd.yaml`](https://github.com/rajsinghtech/garage-operator/blob/main/config/samples/discovery/garagenodes.deuxfleurs.fr.crd.yaml) first |
 | [`garage_v1beta2_garagecluster_eject_to_manual.yaml`](https://github.com/rajsinghtech/garage-operator/blob/main/config/samples/garage_v1beta2_garagecluster_eject_to_manual.yaml) | One-way Auto → Manual ownership handoff for generated `GarageNode`s |
 
-## v1beta1 resource and compatibility samples
+## v1beta1 resource samples
 
-These examples remain useful for conversion tests and existing installations;
-new `GarageCluster` manifests should use v1beta2.
+`GarageBucket`, `GarageKey`, `GarageNode`, `GarageAdminToken`,
+`GarageReferenceGrant`, and `GarageReplication` are `v1beta1`. `GarageCluster`
+manifests must use `v1beta2`; since `v0.10.0`, `GarageCluster` `v1beta1` is no
+longer served.
 
 | Sample | Covers |
 | --- | --- |

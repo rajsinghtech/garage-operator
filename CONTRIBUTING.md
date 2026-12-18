@@ -87,7 +87,7 @@ install the optional linting pre-commit hook with `make install-hooks`.
   [upstream Garage source and documentation](https://git.deuxfleurs.fr/Deuxfleurs/garage)
   rather than relying on assumptions.
 - Preserve compatibility. `GarageCluster` uses `v1beta2` as its current storage
-  version while `v1beta1` remains served. API changes must cover defaulting,
+  version; `v1beta1` is an unserved stub kept for upgrade conversion since `v0.10.0`. API changes must cover defaulting,
   validation, conversion round trips, CRDs, schemas, samples, and upgrades as
   applicable.
 - Treat storage ownership, node identity, layout, finalizers, and destructive

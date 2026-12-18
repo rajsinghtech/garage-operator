@@ -179,8 +179,7 @@ existing object of that name that it does not own. Switching between
 
 `spec.admin.webUI` needs a Garage workload (`spec.storage` or
 `spec.gateway`); the API server rejects it on a management handle, which runs
-no Garage process. It is available on both `v1beta2` and the deprecated
-`v1beta1` GarageCluster. Admission warns when `spec.image` names a Garage
+no Garage process. Admission warns when `spec.image` names a Garage
 release older than `v2.6.0`.
 
 ### `WebUIExposed`
