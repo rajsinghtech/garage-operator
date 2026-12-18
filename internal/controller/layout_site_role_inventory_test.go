@@ -48,7 +48,7 @@ var layoutWriteMethods = map[string]bool{
 // here AND given a Follower scenario: add the entry only after deciding what
 // the function does when ctx forbids layout writes.
 var layoutWriteCallAllowList = map[string]string{
-	"internal/garage/client.go:ApplyStagedLayoutChanges->ApplyClusterLayout":                                             "client-internal: both methods call guardLayoutWrite first",
+	"internal/garage/layout.go:ApplyStagedLayoutChanges->ApplyClusterLayout":                                             "client-internal: both methods call guardLayoutWrite first",
 	"internal/controller/layout_mutation_coordinator.go:stageAndApplyExclusiveLayoutWithCheck->ApplyStagedLayoutChanges": "generic apply after a stage; the guard refuses it",
 	"internal/controller/layout_mutation_coordinator.go:verifyCommittedLayout->UpdateClusterLayoutWithParams":            "re-stage only after this call's own Apply succeeded, which the guard refuses on a Follower",
 	"internal/controller/layout_mutation_coordinator.go:verifyCommittedLayout->ApplyStagedLayoutChanges":                 "re-apply only after this call's own Apply succeeded, which the guard refuses on a Follower",
