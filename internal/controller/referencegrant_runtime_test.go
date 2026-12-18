@@ -22,6 +22,7 @@ import (
 	stderrors "errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -394,7 +395,7 @@ func TestGarageBucketReconcileSkipsDeniedCrossNamespaceKey(t *testing.T) {
 	if !strings.Contains(condition.Message, foreignNamespace+"/hermes-s3-key") || !strings.Contains(condition.Message, "GarageReferenceGrant") {
 		t.Fatalf("permission condition message = %q, want denied key and grant guidance", condition.Message)
 	}
-	if !stringSliceContains(fresh.Status.ManagedKeyGrants, allowedKeyID) {
+	if !slices.Contains(fresh.Status.ManagedKeyGrants, allowedKeyID) {
 		t.Fatalf("ManagedKeyGrants = %v, want grantable key %q", fresh.Status.ManagedKeyGrants, allowedKeyID)
 	}
 }
@@ -700,7 +701,7 @@ func TestBucketPermissionReservationSurvivesAllowThenSpecRemoval(t *testing.T) {
 			fresh := &garagev1beta1.GarageBucket{}
 			if err := c.Get(request.Context(), client.ObjectKeyFromObject(bucket), fresh); err != nil {
 				t.Errorf("read bucket reservation during allow: %v", err)
-			} else if !stringSliceContains(fresh.Status.ManagedKeyGrants, keyID) {
+			} else if !slices.Contains(fresh.Status.ManagedKeyGrants, keyID) {
 				t.Errorf("remote allow preceded durable bucket ownership: %+v", fresh.Status)
 			}
 			_, _ = w.Write([]byte(`{}`))
@@ -756,7 +757,7 @@ func TestKeyPermissionReservationsSurviveAllowThenSpecRemoval(t *testing.T) {
 			},
 			remove: func(key *garagev1beta1.GarageKey) { key.Spec.BucketPermissions = nil },
 			isReserved: func(key *garagev1beta1.GarageKey) bool {
-				return stringSliceContains(key.Status.ManagedBucketGrants, "bucket-id")
+				return slices.Contains(key.Status.ManagedBucketGrants, "bucket-id")
 			},
 			isReleased: func(key *garagev1beta1.GarageKey) bool { return len(key.Status.ManagedBucketGrants) == 0 },
 		},

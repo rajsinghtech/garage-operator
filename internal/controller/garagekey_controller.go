@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1019,7 +1020,7 @@ func (r *GarageKeyReconciler) reconcileManagedBucketPermissions(ctx context.Cont
 		if bucketID == "" {
 			continue
 		}
-		reverseReserved := stringSliceContains(bucket.Status.ManagedKeyGrants, garageKey.AccessKeyID)
+		reverseReserved := slices.Contains(bucket.Status.ManagedKeyGrants, garageKey.AccessKeyID)
 		if reverseReserved {
 			targets[bucketID] = struct{}{}
 		}
@@ -1066,7 +1067,7 @@ func (r *GarageKeyReconciler) reconcileManagedBucketPermissions(ctx context.Cont
 		permissionConditionChanged = setKeyPermissionsCondition(key, permissionDenials, scopeDenials)
 		r.recordBucketScopeDenials(key, scopeDenials, permissionConditionChanged)
 	}
-	reservationChanged := !stringSlicesEqual(key.Status.ManagedBucketGrants, reservedManaged) || key.Status.ClusterWide != reservedClusterWide
+	reservationChanged := !slices.Equal(key.Status.ManagedBucketGrants, reservedManaged) || key.Status.ClusterWide != reservedClusterWide
 	if reservationChanged || permissionConditionChanged {
 		key.Status.ManagedBucketGrants = reservedManaged
 		key.Status.ClusterWide = reservedClusterWide
@@ -1100,7 +1101,7 @@ func (r *GarageKeyReconciler) reconcileManagedBucketPermissions(ctx context.Cont
 	// allBuckets ownership is represented compactly by status.clusterWide;
 	// recording every Garage bucket ID here would make status grow without bound.
 	desiredClusterWide := allBucketsAllowed
-	if !stringSlicesEqual(key.Status.ManagedBucketGrants, keyManaged) || key.Status.ClusterWide != desiredClusterWide || permissionConditionChanged {
+	if !slices.Equal(key.Status.ManagedBucketGrants, keyManaged) || key.Status.ClusterWide != desiredClusterWide || permissionConditionChanged {
 		key.Status.ManagedBucketGrants = keyManaged
 		key.Status.ClusterWide = desiredClusterWide
 		if err := r.Status().Update(ctx, key); err != nil {
@@ -1547,19 +1548,6 @@ func (r *GarageKeyReconciler) keysForBucket(ctx context.Context, obj client.Obje
 	return requests
 }
 
-// secretDataEqual returns true if two secret data maps have identical keys and values.
-func secretDataEqual(a, b map[string][]byte) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if bv, ok := b[k]; !ok || !bytes.Equal(v, bv) {
-			return false
-		}
-	}
-	return true
-}
-
 func (r *GarageKeyReconciler) reconcileSecret(ctx context.Context, key *garagev1beta1.GarageKey, cluster *garagev1beta2.GarageCluster, secretAccessKey string) error {
 	log := logf.FromContext(ctx)
 	var previousRef *corev1.SecretReference
@@ -1645,7 +1633,7 @@ func (r *GarageKeyReconciler) reconcileSecret(ctx context.Context, key *garagev1
 	// secret access key is preserved during an ordinary reconciliation.
 	writeCredentialsFile(secretData, cfg, key.Status.AccessKeyID, string(secretData[cfg.secretAccessKeyKey]))
 
-	if !secretDataEqual(existing.Data, secretData) || existing.Type != cfg.secretType {
+	if !maps.EqualFunc(existing.Data, secretData, bytes.Equal) || existing.Type != cfg.secretType {
 		existing.Data = secretData
 		existing.Type = cfg.secretType
 		if err := r.Update(ctx, existing); err != nil {

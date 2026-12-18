@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -309,18 +310,6 @@ func (r *GarageClusterReconciler) resolveStaticCredentials(
 	return data, descriptors, nil
 }
 
-func staticCredentialMapsEqual(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for key, value := range a {
-		if b[key] != value {
-			return false
-		}
-	}
-	return true
-}
-
 func consulStaticCredentialsChanged(current, desired map[string][]byte) bool {
 	for _, key := range []string{consulCACertKey, consulClientCertKey, consulClientKeyKey, staticCredentialConsulTokenKey} {
 		if !bytes.Equal(current[key], desired[key]) {
@@ -544,7 +533,7 @@ func (r *GarageClusterReconciler) publishStaticCredentialSnapshot(
 		// A source may disappear after publication. Continue from the immutable
 		// snapshot only while the typed references still describe exactly the
 		// persisted sources; a ref edit plus a missing source is not a rotation.
-		if currentValidated && staticCredentialMapsEqual(desiredDescriptors, currentDescriptors) {
+		if currentValidated && maps.Equal(desiredDescriptors, currentDescriptors) {
 			return current, nil
 		}
 		return nil, resolveErr

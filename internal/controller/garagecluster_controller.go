@@ -7075,7 +7075,7 @@ func (r *GarageClusterReconciler) connectAndObserveRemoteClusterWithLayout(
 		localUp := nodesUpInStatus(localStatus)
 		for _, node := range remoteNodes {
 			if _, up := localUp[node.ID]; up {
-				log.V(1).Info("Remote node already up, skipping connect", "nodeID", shortNodeID(node.ID))
+				log.V(1).Info("Remote node already up, skipping connect", "nodeID", shortID(node.ID))
 				continue
 			}
 			// Garage authenticates the expected node ID during the RPC handshake. A
@@ -7456,15 +7456,6 @@ func nodesUpInStatus(status *garage.ClusterStatus) map[string]struct{} {
 		}
 	}
 	return up
-}
-
-// shortNodeID abbreviates a node ID for logs without risking a slice panic on
-// a short ID.
-func shortNodeID(id string) string {
-	if len(id) > 16 {
-		return id[:16] + "..."
-	}
-	return id
 }
 
 // remoteNodeRPCAddress chooses a routable address for an identity-authenticated

@@ -1103,7 +1103,7 @@ func (r *GarageBucketReconciler) reconcileKeyPermissions(ctx context.Context, bu
 		if key.Status.AccessKeyID == "" || !sameClusterForBucketAndKey(bucket, key) {
 			continue
 		}
-		reverseReserved := key.Status.ClusterWide || stringSliceContains(key.Status.ManagedBucketGrants, bucketID)
+		reverseReserved := key.Status.ClusterWide || slices.Contains(key.Status.ManagedBucketGrants, bucketID)
 		for _, id := range key.Status.ManagedBucketGrants {
 			if id == bucketID {
 				targets[key.Status.AccessKeyID] = struct{}{}
@@ -1143,7 +1143,7 @@ func (r *GarageBucketReconciler) reconcileKeyPermissions(ctx context.Context, bu
 	if len(permissionDenials) > 0 {
 		setBucketPermissionsCondition(bucket, permissionDenials)
 	}
-	if !stringSlicesEqual(bucket.Status.ManagedKeyGrants, reservedManaged) {
+	if !slices.Equal(bucket.Status.ManagedKeyGrants, reservedManaged) {
 		bucket.Status.ManagedKeyGrants = reservedManaged
 		if err := r.Status().Update(ctx, bucket); err != nil {
 			return fmt.Errorf("failed to reserve managed key grants: %w", err)
@@ -1168,7 +1168,7 @@ func (r *GarageBucketReconciler) reconcileKeyPermissions(ctx context.Context, bu
 	}
 	setBucketPermissionsCondition(bucket, permissionDenials)
 
-	if !stringSlicesEqual(bucket.Status.ManagedKeyGrants, bucketManaged) {
+	if !slices.Equal(bucket.Status.ManagedKeyGrants, bucketManaged) {
 		bucket.Status.ManagedKeyGrants = bucketManaged
 		if err := r.Status().Update(ctx, bucket); err != nil {
 			return fmt.Errorf("failed to persist managed key grants: %w", err)
@@ -1205,27 +1205,6 @@ func setBucketPermissionsReconcileFailure(bucket *garagev1beta1.GarageBucket, fa
 		Message:            "Key permissions could not be configured: " + strings.Join(details, "; "),
 		ObservedGeneration: bucket.Generation,
 	})
-}
-
-func stringSlicesEqual(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-func stringSliceContains(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }
 
 func mergeManagedGrantIDs(existing, additions []string) []string {
