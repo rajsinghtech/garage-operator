@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"maps"
 	"net"
-	"net/url"
 	"path"
 	"sort"
 	"strconv"
@@ -84,15 +83,6 @@ const (
 	garageConfigFileEnv                       = "GARAGE_CONFIG_FILE"
 	selectorJSONField                         = "selector"
 )
-
-var operatorReservedLayoutTagPrefixes = []string{
-	"cluster:",
-	"cluster-uid:",
-	"tier:",
-	"rpc-address:",
-	"node-local-pool:",
-	"kubernetes-node:",
-}
 
 // SetupWebhookWithManager sets up the webhook with the Manager.
 func (r *GarageCluster) SetupWebhookWithManager(mgr ctrl.Manager) error {
@@ -491,7 +481,7 @@ func garageClusterHasOnlyRetainedLegacyRPCSecretEnvironment(cluster *GarageClust
 			return true
 		}
 		for i := range template.Env {
-			if !garageEnvironmentNameReserved(template.Env[i].Name) {
+			if !garageconfig.GarageEnvironmentNameReserved(template.Env[i].Name) {
 				continue
 			}
 			if template.Env[i].Name != garageRPCSecretEnv {
@@ -500,7 +490,7 @@ func garageClusterHasOnlyRetainedLegacyRPCSecretEnvironment(cluster *GarageClust
 			seenRPCSecret = true
 		}
 		for i := range template.EnvFrom {
-			if _, unsafe := garageEnvFromReservedExample(template.EnvFrom[i]); unsafe {
+			if _, unsafe := garageconfig.GarageEnvFromReservedExample(template.EnvFrom[i]); unsafe {
 				return false
 			}
 		}
@@ -715,13 +705,7 @@ func validateClusterVolumeUpdate(field string, oldVolume, newVolume *VolumeConfi
 }
 
 func validateClusterQuantityGrowth(field string, oldQuantity, newQuantity *resource.Quantity) error {
-	if equality.Semantic.DeepEqual(oldQuantity, newQuantity) {
-		return nil
-	}
-	if oldQuantity == nil || newQuantity == nil || newQuantity.Cmp(*oldQuantity) < 0 {
-		return fmt.Errorf("%s may only grow while the default StatefulSet/PVC group has live replicas", field)
-	}
-	return nil
+	return garageconfig.ValidateClusterQuantityGrowth(field, oldQuantity, newQuantity)
 }
 
 func storageRolloutRecoverySafeSpecChange(oldCluster, newCluster *GarageCluster) bool {
@@ -1670,15 +1654,7 @@ func validatePublicEndpointURLs(r *GarageCluster) error {
 }
 
 func validateGaragePublicEndpointURL(value, field string) error {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return nil
-	}
-	u, err := url.Parse(value)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return fmt.Errorf("%s must be a complete URL with a scheme and host (Garage s3_api/k2v_api.public_endpoint)", field)
-	}
-	return nil
+	return garageconfig.ValidateGaragePublicEndpointURL(value, field)
 }
 
 func publicEndpointAdmissionWarnings(r *GarageCluster) admission.Warnings {
@@ -1750,48 +1726,10 @@ func validateConsulDiscoveryConfig(discovery *DiscoveryConfig) (admission.Warnin
 	return warnings, nil
 }
 
+const maximumGarageEnvironmentEntries = garageconfig.MaximumGarageEnvironmentEntries
+
 func validateGarageEnvironment(env []corev1.EnvVar, envFrom []corev1.EnvFromSource, field string) error {
-	if len(env) > maximumGarageEnvironmentEntries {
-		return fmt.Errorf("%s.env: may contain at most %d entries", field, maximumGarageEnvironmentEntries)
-	}
-	for i := range env {
-		if garageEnvironmentNameReserved(env[i].Name) {
-			return fmt.Errorf("%s.env[%d].name: %s is operator-reserved; managed Garage processes must use the credential files and rendered TOML audited by the operator", field, i, env[i].Name)
-		}
-	}
-	for i := range envFrom {
-		if name, unsafe := garageEnvFromReservedExample(envFrom[i]); unsafe {
-			return fmt.Errorf("%s.envFrom[%d].prefix: %q could inject operator-reserved Garage environment variables such as %s; use a non-empty application prefix that is not a prefix of any GARAGE credential/config variable", field, i, envFrom[i].Prefix, name)
-		}
-	}
-	return nil
-}
-
-const maximumGarageEnvironmentEntries = 256
-
-var operatorReservedGarageEnvironmentNames = []string{
-	garageConfigFileEnv,
-	garageRPCSecretEnv, garageRPCSecretFileEnv,
-	garageAdminTokenEnv, "GARAGE_ADMIN_TOKEN_FILE",
-	"GARAGE_METRICS_TOKEN", "GARAGE_METRICS_TOKEN_FILE",
-}
-
-func garageEnvironmentNameReserved(name string) bool {
-	for _, reserved := range operatorReservedGarageEnvironmentNames {
-		if name == reserved {
-			return true
-		}
-	}
-	return false
-}
-
-func garageEnvFromReservedExample(source corev1.EnvFromSource) (string, bool) {
-	for _, reserved := range operatorReservedGarageEnvironmentNames {
-		if source.Prefix == "" || strings.HasPrefix(reserved, source.Prefix) {
-			return reserved, true
-		}
-	}
-	return "", false
+	return garageconfig.ValidateGarageEnvironment(env, envFrom, field)
 }
 
 func neutralizeLegacyGarageEnvironmentForValidation(
@@ -1799,113 +1737,10 @@ func neutralizeLegacyGarageEnvironmentForValidation(
 	oldEnv, newEnv []corev1.EnvVar,
 	oldEnvFrom, newEnvFrom []corev1.EnvFromSource,
 ) ([]corev1.EnvVar, []corev1.EnvFromSource, admission.Warnings, error) {
-	var warnings admission.Warnings
-
-	oldUnsafeEnv := make([]corev1.EnvVar, 0)
-	for i := range oldEnv {
-		if garageEnvironmentNameReserved(oldEnv[i].Name) {
-			oldUnsafeEnv = append(oldUnsafeEnv, oldEnv[i])
-		}
-	}
-	filteredEnv := make([]corev1.EnvVar, 0, len(newEnv))
-	retainedUnsafeEnv := false
-	for i := range newEnv {
-		if !garageEnvironmentNameReserved(newEnv[i].Name) {
-			filteredEnv = append(filteredEnv, newEnv[i])
-			continue
-		}
-		match := semanticEnvVarIndex(oldUnsafeEnv, newEnv[i])
-		if match < 0 {
-			return nil, nil, warnings, fmt.Errorf(
-				"%s.env[%d] introduces or changes operator-reserved %s; a released unsafe entry may only remain byte-for-byte unchanged or be removed",
-				field, i, newEnv[i].Name,
-			)
-		}
-		oldUnsafeEnv = append(oldUnsafeEnv[:match], oldUnsafeEnv[match+1:]...)
-		retainedUnsafeEnv = true
-	}
-	safeEnv := filteredEnv
-
-	oldUnsafeEnvFrom := make([]corev1.EnvFromSource, 0)
-	for i := range oldEnvFrom {
-		if _, unsafe := garageEnvFromReservedExample(oldEnvFrom[i]); unsafe {
-			oldUnsafeEnvFrom = append(oldUnsafeEnvFrom, oldEnvFrom[i])
-		}
-	}
-	filteredEnvFrom := make([]corev1.EnvFromSource, 0, len(newEnvFrom))
-	retainedUnsafeEnvFrom := false
-	for i := range newEnvFrom {
-		if _, unsafe := garageEnvFromReservedExample(newEnvFrom[i]); !unsafe {
-			filteredEnvFrom = append(filteredEnvFrom, newEnvFrom[i])
-			continue
-		}
-		match := semanticEnvFromIndex(oldUnsafeEnvFrom, newEnvFrom[i])
-		if match < 0 {
-			return nil, nil, warnings, fmt.Errorf(
-				"%s.envFrom[%d] introduces or changes a source capable of injecting operator-reserved Garage variables; a released unsafe entry may only remain byte-for-byte unchanged or be removed",
-				field, i,
-			)
-		}
-		oldUnsafeEnvFrom = append(oldUnsafeEnvFrom[:match], oldUnsafeEnvFrom[match+1:]...)
-		retainedUnsafeEnvFrom = true
-	}
-	safeEnvFrom := filteredEnvFrom
-
-	grandfatherOverlong := false
-	if len(newEnv) > maximumGarageEnvironmentEntries && len(oldEnv) > maximumGarageEnvironmentEntries {
-		if !semanticEnvVarSubset(newEnv, oldEnv) {
-			return nil, nil, warnings, fmt.Errorf(
-				"%s.env exceeds the supported %d-entry limit and may only shrink by removing byte-for-byte unchanged entries",
-				field, maximumGarageEnvironmentEntries,
-			)
-		}
-		safeEnv = nil
-		grandfatherOverlong = true
-	}
-
-	if retainedUnsafeEnv || retainedUnsafeEnvFrom {
-		warnings = append(warnings, fmt.Sprintf(
-			"%s retains unchanged released environment entries that could override operator-managed Garage config or credentials; the operator ignores them and they should be removed",
-			field,
-		))
-	}
-	if grandfatherOverlong {
-		warnings = append(warnings, fmt.Sprintf(
-			"%s.env exceeds the supported %d-entry limit; this non-expanding update is temporarily tolerated so entries can be removed",
-			field, maximumGarageEnvironmentEntries,
-		))
-	}
-	return safeEnv, safeEnvFrom, warnings, nil
-}
-
-func semanticEnvVarIndex(haystack []corev1.EnvVar, needle corev1.EnvVar) int {
-	for i := range haystack {
-		if equality.Semantic.DeepEqual(haystack[i], needle) {
-			return i
-		}
-	}
-	return -1
-}
-
-func semanticEnvFromIndex(haystack []corev1.EnvFromSource, needle corev1.EnvFromSource) int {
-	for i := range haystack {
-		if equality.Semantic.DeepEqual(haystack[i], needle) {
-			return i
-		}
-	}
-	return -1
-}
-
-func semanticEnvVarSubset(subset, superset []corev1.EnvVar) bool {
-	remaining := append([]corev1.EnvVar(nil), superset...)
-	for i := range subset {
-		match := semanticEnvVarIndex(remaining, subset[i])
-		if match < 0 {
-			return false
-		}
-		remaining = append(remaining[:match], remaining[match+1:]...)
-	}
-	return true
+	safeEnv, safeEnvFrom, warnings, err := garageconfig.NeutralizeLegacyGarageEnvironmentForValidation(
+		field, oldEnv, newEnv, oldEnvFrom, newEnvFrom,
+	)
+	return safeEnv, safeEnvFrom, admission.Warnings(warnings), err
 }
 
 func neutralizeLegacyGarageClusterEnvironmentsForValidation(
@@ -2178,17 +2013,7 @@ func (r *GarageCluster) validateRemoteClustersWithOptions(allowUnchangedLegacy b
 }
 
 func validateNoOperatorReservedLayoutTags(tags []string, field string) error {
-	for i, tag := range tags {
-		for _, prefix := range operatorReservedLayoutTagPrefixes {
-			if strings.HasPrefix(tag, prefix) {
-				return fmt.Errorf(
-					"%s[%d] %q uses operator-managed prefix %q; configure ownership, tier, pool, and RPC address through their typed fields",
-					field, i, tag, prefix,
-				)
-			}
-		}
-	}
-	return nil
+	return garageconfig.ValidateNoOperatorReservedLayoutTags(tags, field)
 }
 
 // validateNodeLocalPoolConversionTransport reserves the annotations used to
@@ -2662,10 +2487,7 @@ func storageDataPaths(storage *StorageSpec) []DataPath {
 }
 
 func rejectDataSourceRefChange(field string, oldRef, newRef *corev1.TypedObjectReference) error {
-	if equality.Semantic.DeepEqual(oldRef, newRef) {
-		return nil
-	}
-	return fmt.Errorf("%s is immutable after GarageCluster creation; set the restore source when creating a new cluster", field)
+	return garageconfig.RejectDataSourceRefChange(field, oldRef, newRef)
 }
 
 func (r *GarageCluster) validateVolumeConfig(vc *VolumeConfig, field string) error {
@@ -2707,7 +2529,7 @@ func (r *GarageCluster) validateVolumeConfig(vc *VolumeConfig, field string) err
 }
 
 func unsupportedClaimTemplateError(field string) error {
-	return fmt.Errorf("%s: unsupported for operator-managed storage because arbitrary claim templates can violate Garage identity isolation; use size, storageClassName, accessModes, selector, labels, and annotations, or an ordinary GarageNode existingClaim", field)
+	return garageconfig.UnsupportedClaimTemplateError(field)
 }
 
 func unsupportedClaimTemplateFields(cluster *GarageCluster) []string {
@@ -2930,7 +2752,7 @@ func validateLegacyClusterVolumeIgnoredFieldTransition(field string, oldVolume, 
 			oldVolume.Labels, newVolume.Labels, oldVolume.Annotations, newVolume.Annotations)
 	}
 	if invalidClusterVolumeSelector(oldVolume.Selector) {
-		return validateLegacyClusterIgnoredField(field+".selector", oldVolume.Selector, newVolume.Selector)
+		return garageconfig.ValidateLegacyClusterIgnoredField(field+".selector", oldVolume.Selector, newVolume.Selector)
 	}
 	return nil
 }
@@ -2945,7 +2767,7 @@ func validateLegacyDataPathVolumeIgnoredFieldTransition(field string, oldVolume,
 			oldVolume.Labels, newVolume.Labels, oldVolume.Annotations, newVolume.Annotations)
 	}
 	if invalidClusterVolumeSelector(oldVolume.Selector) {
-		return validateLegacyClusterIgnoredField(field+".selector", oldVolume.Selector, newVolume.Selector)
+		return garageconfig.ValidateLegacyClusterIgnoredField(field+".selector", oldVolume.Selector, newVolume.Selector)
 	}
 	return nil
 }
@@ -2957,44 +2779,13 @@ func validateLegacyClusterPVCOnlyFields(
 	oldAccessModes, newAccessModes []corev1.PersistentVolumeAccessMode,
 	oldLabels, newLabels, oldAnnotations, newAnnotations map[string]string,
 ) error {
-	for _, transition := range []struct {
-		name     string
-		oldValue any
-		newValue any
-	}{
-		{name: "storageClassName", oldValue: oldStorageClass, newValue: newStorageClass},
-		{name: selectorJSONField, oldValue: oldSelector, newValue: newSelector},
-		{name: "accessModes", oldValue: oldAccessModes, newValue: newAccessModes},
-		{name: "labels", oldValue: oldLabels, newValue: newLabels},
-		{name: "annotations", oldValue: oldAnnotations, newValue: newAnnotations},
-	} {
-		if err := validateLegacyClusterIgnoredField(field+"."+transition.name, transition.oldValue, transition.newValue); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func validateLegacyClusterIgnoredField(field string, oldValue, newValue any) error {
-	if equality.Semantic.DeepEqual(oldValue, newValue) || legacyClusterSemanticZero(newValue) {
-		return nil
-	}
-	return fmt.Errorf("%s was ignored by the released renderer and may only remain unchanged or be removed", field)
-}
-
-func legacyClusterSemanticZero(value any) bool {
-	switch typed := value.(type) {
-	case *string:
-		return typed == nil
-	case *metav1.LabelSelector:
-		return typed == nil
-	case []corev1.PersistentVolumeAccessMode:
-		return len(typed) == 0
-	case map[string]string:
-		return len(typed) == 0
-	default:
-		return value == nil
-	}
+	return garageconfig.ValidateLegacyClusterPVCOnlyFields(
+		field,
+		oldStorageClass, newStorageClass,
+		oldSelector, newSelector,
+		oldAccessModes, newAccessModes,
+		oldLabels, newLabels, oldAnnotations, newAnnotations,
+	)
 }
 
 func clusterVolumeHasIgnoredPVCFields(volume *VolumeConfig) bool {
@@ -3056,11 +2847,7 @@ func normalizeLegacyDataPathVolumeShapes(oldVolume, oldShape, newShape *DataPath
 }
 
 func invalidClusterVolumeSelector(selector *metav1.LabelSelector) bool {
-	if selector == nil {
-		return false
-	}
-	_, err := metav1.LabelSelectorAsSelector(selector)
-	return err != nil
+	return garageconfig.InvalidClusterVolumeSelector(selector)
 }
 
 func validateDataPathVolumeConfig(vc *DataPathVolumeConfig, field string) error {
@@ -3720,10 +3507,7 @@ func (r *GarageCluster) validateGarageConfigValues() error {
 }
 
 func validatePositiveQuantity(value *resource.Quantity, field string) error {
-	if value != nil && value.Sign() <= 0 {
-		return fmt.Errorf("%s must be greater than zero", field)
-	}
-	return nil
+	return garageconfig.ValidatePositiveQuantity(value, field)
 }
 
 func (r *GarageCluster) validateLayoutManagement() error {
