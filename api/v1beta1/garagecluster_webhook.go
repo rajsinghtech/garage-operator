@@ -64,7 +64,6 @@ const (
 	garageConfigFileEnv                  = "GARAGE_CONFIG_FILE"
 	storageClassNameJSONField            = "storageClassName"
 	selectorJSONField                    = "selector"
-	publicEndpointTypeExternalIP         = "ExternalIP"
 )
 
 var operatorReservedLayoutTagPrefixes = []string{
@@ -83,8 +82,6 @@ func (r *GarageCluster) SetupWebhookWithManager(mgr ctrl.Manager) error {
 		WithValidator(&GarageClusterValidator{}).
 		Complete()
 }
-
-// +kubebuilder:webhook:path=/mutate-garage-rajsingh-info-v1beta1-garagecluster,mutating=true,failurePolicy=fail,sideEffects=None,groups=garage.rajsingh.info,resources=garageclusters,verbs=create;update,versions=v1beta1,name=mgarageclusterv1beta1.kb.io,admissionReviewVersions=v1
 
 var _ admission.Defaulter[*GarageCluster] = &GarageClusterDefaulter{}
 
@@ -137,8 +134,6 @@ func (d *GarageClusterDefaulter) Default(ctx context.Context, obj *GarageCluster
 
 	return nil
 }
-
-// +kubebuilder:webhook:path=/validate-garage-rajsingh-info-v1beta1-garagecluster,mutating=false,failurePolicy=fail,sideEffects=None,groups=garage.rajsingh.info,resources=garageclusters,verbs=create;update;delete,versions=v1beta1,name=vgarageclusterv1beta1.kb.io,admissionReviewVersions=v1
 
 var _ admission.Validator[*GarageCluster] = &GarageClusterValidator{}
 
@@ -1069,11 +1064,6 @@ func (r *GarageCluster) validateGarageClusterWithOptions(allowUnchangedLegacy bo
 			warnings = append(warnings, w)
 		}
 	}
-	if r.Spec.Security != nil && r.Spec.Security.TLS != nil &&
-		(r.Spec.Security.TLS.Enabled || r.Spec.Security.TLS.CertSecretRef != nil ||
-			r.Spec.Security.TLS.KeySecretRef != nil || r.Spec.Security.TLS.CASecretRef != nil) {
-		return warnings, fmt.Errorf("spec.security.tls is unsupported: Garage removed the rpc_tls configuration; use the shared authenticated RPC protocol over a private network or a transparent service-mesh tunnel")
-	}
 	if value, requested := r.Annotations[drainPreparationAnnotation]; requested {
 		if value != stringTrue {
 			return warnings, fmt.Errorf("annotation %s must be \"true\" when present", drainPreparationAnnotation)
@@ -1172,10 +1162,6 @@ func (r *GarageCluster) validateGarageClusterWithOptions(allowUnchangedLegacy bo
 	if err := r.validateLayoutManagement(); err != nil {
 		return warnings, err
 	}
-	if r.Spec.LayoutManagement != nil && r.Spec.LayoutManagement.MinNodesHealthy > 0 { //nolint:staticcheck
-		warnings = append(warnings, "spec.layoutManagement.minNodesHealthy is deprecated and currently has no effect; it will be removed in the next API version")
-	}
-
 	if r.isMetadataEphemeral() {
 		warnings = append(warnings, "storage.metadata.type=EmptyDir: Node identity will be lost on pod restart")
 	}
@@ -1268,12 +1254,6 @@ func (r *GarageCluster) declaredNodeLocalPoolNames() map[string]bool {
 func validateSupportedPublicEndpoint(endpoint *PublicEndpointConfig, field string) error {
 	if endpoint == nil {
 		return nil
-	}
-	if endpoint.Type == publicEndpointTypeExternalIP || endpoint.ExternalIP != nil {
-		return fmt.Errorf("%s.externalIP is not supported; use LoadBalancer, NodePort, or set spec.network.rpcPublicAddr", field)
-	}
-	if endpoint.Type == "Headless" {
-		return fmt.Errorf("%s type Headless is not supported: managed pods do not have an externally resolvable per-node DNS address; use LoadBalancer, NodePort, or set spec.network.rpcPublicAddr", field)
 	}
 	switch endpoint.Type {
 	case "LoadBalancer":
@@ -1603,9 +1583,6 @@ func validateConsulDiscoveryConfig(discovery *DiscoveryConfig) (admission.Warnin
 	}
 	if strings.TrimSpace(consul.ServiceName) == "" {
 		return warnings, fmt.Errorf("spec.discovery.consul.serviceName is required when Consul discovery is enabled")
-	}
-	if consul.CACert != "" {
-		return warnings, fmt.Errorf("spec.discovery.consul.caCert cannot embed a certificate: Garage expects ca_cert to be a file path; use caCertSecretRef")
 	}
 	if (consul.ClientCertSecretRef == nil) != (consul.ClientKeySecretRef == nil) {
 		return warnings, fmt.Errorf("spec.discovery.consul.clientCertSecretRef and clientKeySecretRef must be configured together")
@@ -2978,10 +2955,6 @@ func (r *GarageCluster) validateLayoutManagement() error {
 		return nil
 	}
 
-	if lm.MinNodesHealthy < 0 { //nolint:staticcheck
-		return fmt.Errorf("layoutManagement.minNodesHealthy: must be non-negative, got %d", lm.MinNodesHealthy) //nolint:staticcheck
-	}
-
 	// The CRD's enum and CEL rules enforce these at the API server; checking here
 	// as well keeps direct webhook callers and unit tests honest.
 	switch lm.SiteRole {
@@ -3000,12 +2973,6 @@ func (r *GarageCluster) validateLayoutManagement() error {
 	// A v1beta2 object with storage.nodeLocalPools is admitted through this equivalent
 	// v1beta1 webhook after conversion. Pool cardinality comes from selected
 	// Kubernetes Nodes, so the projected spec.replicas is not a sound upper bound.
-	if lm.MinNodesHealthy > 0 && !r.hasPreservedNodeLocalPools() { //nolint:staticcheck
-		replicas := int(r.Spec.Replicas)
-		if lm.MinNodesHealthy > replicas { //nolint:staticcheck
-			return fmt.Errorf("layoutManagement.minNodesHealthy (%d) cannot exceed replicas (%d) — layout changes would never be applied", lm.MinNodesHealthy, replicas) //nolint:staticcheck
-		}
-	}
 
 	return nil
 }

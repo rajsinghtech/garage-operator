@@ -41,7 +41,7 @@ func TestClusterControllerBootstrapCoversEveryLocalStorageTopology(t *testing.T)
 		{
 			name: "manual SMB storage",
 			cluster: &garagev1beta2.GarageCluster{Spec: garagev1beta2.GarageClusterSpec{
-				Storage: &garagev1beta2.StorageSpec{LayoutPolicy: LayoutPolicyManual},
+				Storage: &garagev1beta2.StorageSpec{DefaultGroupLayoutPolicy: LayoutPolicyManual},
 			}},
 			want: true,
 		},

@@ -172,8 +172,8 @@ func TestConvert_StorageRPCPublicAddrRoundTrip(t *testing.T) {
 	if up.Spec.Storage.RPCPublicAddr != addr {
 		t.Fatalf("v1beta2 storage.rpcPublicAddr: got %q want %q", up.Spec.Storage.RPCPublicAddr, addr)
 	}
-	if up.Spec.Storage.LayoutPolicy != layoutPolicyManual {
-		t.Fatalf("v1beta2 storage.layoutPolicy: got %q want Manual", up.Spec.Storage.LayoutPolicy)
+	if up.Spec.Storage.DefaultGroupLayoutPolicy != layoutPolicyManual {
+		t.Fatalf("v1beta2 storage.defaultGroupLayoutPolicy: got %q want Manual", up.Spec.Storage.DefaultGroupLayoutPolicy)
 	}
 
 	down := &GarageCluster{}

@@ -150,9 +150,6 @@ func (r *GarageAdminTokenReconciler) reconcileSecret(ctx context.Context, token 
 	if token.Spec.ClusterRef.Namespace != "" && token.Spec.ClusterRef.Namespace != token.Namespace {
 		return fmt.Errorf("cross-namespace GarageAdminToken is unsupported for static bootstrap material")
 	}
-	if token.Spec.Name != "" || token.Spec.ExpiresAt != nil {
-		return fmt.Errorf("spec.name and spec.expiresAt are unsupported: GarageAdminToken provisions static bootstrap material, not a Garage-assigned token row")
-	}
 
 	secretName, tokenKey := garageAdminTokenSecretIdentity(token)
 	secretNamespace := token.Namespace
@@ -432,9 +429,6 @@ func (r *GarageAdminTokenReconciler) updateStatusWaiting(ctx context.Context, to
 func (r *GarageAdminTokenReconciler) updateStatus(ctx context.Context, token *garagev1beta1.GarageAdminToken, persisted *garagev1beta1.GarageAdminTokenStatus, phase string, err error) (ctrl.Result, error) {
 	token.Status.Phase = phase
 	token.Status.ObservedGeneration = token.Generation
-
-	// Static configured tokens have no Garage-side expiry record.
-	token.Status.ExpiresAt = nil
 
 	conditionStatus := metav1.ConditionTrue
 	reason := "StaticBootstrapReady"

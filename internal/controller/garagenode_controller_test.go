@@ -252,10 +252,10 @@ var _ = Describe("GarageNode Controller", func() {
 				Spec: garagev1beta2.GarageClusterSpec{
 					LayoutPolicy: "Auto",
 					Storage: &garagev1beta2.StorageSpec{
-						Replicas:     1,
-						LayoutPolicy: "Manual",
-						Metadata:     &garagev1beta2.VolumeConfig{Size: ptrQuantity(resource.MustParse("1Gi"))},
-						Data:         &garagev1beta2.VolumeConfig{Size: ptrQuantity(resource.MustParse("10Gi"))},
+						Replicas:                 1,
+						DefaultGroupLayoutPolicy: "Manual",
+						Metadata:                 &garagev1beta2.VolumeConfig{Size: ptrQuantity(resource.MustParse("1Gi"))},
+						Data:                     &garagev1beta2.VolumeConfig{Size: ptrQuantity(resource.MustParse("10Gi"))},
 					},
 					Replication: &garagev1beta2.ReplicationConfig{Factor: 1},
 				},

@@ -1,0 +1,7 @@
+- schema:
+    openAPIV3Schema:
+      type: object
+      x-kubernetes-preserve-unknown-fields: true
+  name: v1beta1
+  served: false
+  storage: false

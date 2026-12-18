@@ -10,10 +10,6 @@ You may obtain a copy of the License at
 
 package v1beta2
 
-import (
-	corev1 "k8s.io/api/core/v1"
-)
-
 // This file contains shared types referenced from v1beta2 GarageCluster.
 
 // ClusterReference identifies a GarageCluster resource.
@@ -31,11 +27,6 @@ type ClusterReference struct {
 	// +kubebuilder:validation:MaxLength=63
 	// +optional
 	Namespace string `json:"namespace,omitempty"`
-
-	// KubeConfigSecretRef is reserved for a future remote Kubernetes client integration.
-	// It is currently rejected by admission because the operator does not use it.
-	// +optional
-	KubeConfigSecretRef *corev1.SecretKeySelector `json:"kubeConfigSecretRef,omitempty"`
 }
 
 // ZoneSource derives a Garage layout zone from Kubernetes topology instead of a

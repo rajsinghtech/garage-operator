@@ -332,9 +332,6 @@ func validateControllerConsulDiscovery(cluster *garagev1beta2.GarageCluster) err
 	if strings.TrimSpace(consul.ServiceName) == "" {
 		return fmt.Errorf("spec.discovery.consul.serviceName is required when Consul discovery is enabled")
 	}
-	if consul.CACert != "" {
-		return fmt.Errorf("spec.discovery.consul.caCert cannot embed a certificate because Garage interprets ca_cert as a file path; use caCertSecretRef")
-	}
 	if (consul.ClientCertSecretRef == nil) != (consul.ClientKeySecretRef == nil) {
 		return fmt.Errorf("spec.discovery.consul.clientCertSecretRef and clientKeySecretRef must be configured together")
 	}

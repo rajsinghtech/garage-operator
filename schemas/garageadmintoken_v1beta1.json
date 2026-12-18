@@ -18,30 +18,6 @@
         "clusterRef": {
           "description": "ClusterRef references the GarageCluster this token belongs to",
           "properties": {
-            "kubeConfigSecretRef": {
-              "description": "KubeConfigSecretRef is reserved for a future remote Kubernetes client integration.\nIt is currently rejected by admission because the operator does not use it.",
-              "properties": {
-                "key": {
-                  "description": "The key of the secret to select from.  Must be a valid secret key.",
-                  "type": "string"
-                },
-                "name": {
-                  "default": "",
-                  "description": "Name of the referent.\nThis field is effectively required, but due to backwards compatibility is\nallowed to be empty. Instances of this type with an empty value here are\nalmost certainly wrong.\nMore info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names",
-                  "type": "string"
-                },
-                "optional": {
-                  "description": "Specify whether the Secret or its key must be defined",
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "key"
-              ],
-              "type": "object",
-              "x-kubernetes-map-type": "atomic",
-              "additionalProperties": false
-            },
             "name": {
               "description": "Name of the GarageCluster resource.",
               "maxLength": 253,
@@ -58,19 +34,6 @@
           ],
           "type": "object",
           "additionalProperties": false
-        },
-        "expiresAt": {
-          "description": "ExpiresAt is retained for compatibility but rejected because static\nconfigured tokens have no Garage-side expiry or revocation record.",
-          "format": "date-time",
-          "type": "string"
-        },
-        "name": {
-          "description": "Name is retained for compatibility but rejected because static bootstrap\nmaterial has no Garage-side friendly name.",
-          "type": "string"
-        },
-        "neverExpires": {
-          "description": "NeverExpires is retained for compatibility. Static configured tokens are\nalways non-expiring, so this field is deprecated and has no effect.",
-          "type": "boolean"
         },
         "secretTemplate": {
           "description": "SecretTemplate configures how the secret containing the token is generated",
@@ -197,11 +160,6 @@
             "type"
           ],
           "x-kubernetes-list-type": "map"
-        },
-        "expiresAt": {
-          "description": "ExpiresAt is deprecated and always cleared because static configured\ntokens have no Garage-side expiry record.",
-          "format": "date-time",
-          "type": "string"
         },
         "observedGeneration": {
           "description": "ObservedGeneration is the last observed generation",

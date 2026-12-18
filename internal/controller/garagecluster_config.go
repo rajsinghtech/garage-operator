@@ -1186,11 +1186,9 @@ func writeConsulDiscoveryConfig(config *strings.Builder, cluster *garagev1beta2.
 		fmt.Fprintf(config, "service_name = %s\n", tomlQuote(consul.ServiceName))
 	}
 
-	// CA certificate: prefer secret ref over inline value
+	// CA certificate from mounted secret
 	if consul.CACertSecretRef != nil {
 		config.WriteString("ca_cert = \"/secrets/consul/ca/ca.crt\"\n")
-	} else if consul.CACert != "" {
-		fmt.Fprintf(config, "ca_cert = %s\n", tomlQuote(consul.CACert))
 	}
 
 	// Client certificate (for mTLS with Consul)

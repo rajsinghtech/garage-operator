@@ -158,7 +158,7 @@ func TestGarageClusterWithScaleReplicasUsesVersionProjection(t *testing.T) {
 	}
 
 	manual := scalableStorageCluster("manual")
-	manual.Spec.Storage.LayoutPolicy = layoutPolicyManual
+	manual.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual
 	if _, err := garageClusterWithScaleReplicas(manual, GroupVersion.Version, 0); err == nil ||
 		!strings.Contains(err.Error(), "Manual") {
 		t.Fatalf("Manual storage scale was not rejected: %v", err)

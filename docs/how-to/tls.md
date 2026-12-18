@@ -13,8 +13,8 @@ Garage does not terminate TLS itself. To encrypt client traffic, put TLS in fron
 
 Garage encrypts and authenticates RPC between nodes with the shared `rpc_secret`; it has no TLS option for RPC. Every node, including nodes in [federated clusters](federation.md), must share the same RPC Secret. Keep port 3901 on a private network or a tunnel you trust.
 
-!!! warning "`spec.security.tls` is rejected"
-    `spec.security.tls` is still in the schema for API compatibility, but admission rejects any value in it. Garage removed its `rpc_tls` setting, so the operator has nothing to configure. Remove the block from your manifests and use one of the options below.
+!!! note "Garage has no built-in `rpc_tls`"
+    Garage removed its `rpc_tls` setting, so `GarageCluster` does not expose an RPC TLS stanza. Use one of the options below for TLS termination or mesh encryption.
 
 ## Terminate TLS at an Ingress or Gateway
 

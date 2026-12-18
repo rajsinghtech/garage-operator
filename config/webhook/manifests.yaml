@@ -50,26 +50,6 @@ webhooks:
     service:
       name: webhook-service
       namespace: system
-      path: /mutate-garage-rajsingh-info-v1beta1-garagecluster
-  failurePolicy: Fail
-  name: mgarageclusterv1beta1.kb.io
-  rules:
-  - apiGroups:
-    - garage.rajsingh.info
-    apiVersions:
-    - v1beta1
-    operations:
-    - CREATE
-    - UPDATE
-    resources:
-    - garageclusters
-  sideEffects: None
-- admissionReviewVersions:
-  - v1
-  clientConfig:
-    service:
-      name: webhook-service
-      namespace: system
       path: /mutate-garage-rajsingh-info-v1beta1-garagekey
   failurePolicy: Fail
   name: mgaragekey.kb.io
@@ -191,27 +171,6 @@ webhooks:
     - UPDATE
     resources:
     - garageclusters/scale
-  sideEffects: None
-- admissionReviewVersions:
-  - v1
-  clientConfig:
-    service:
-      name: webhook-service
-      namespace: system
-      path: /validate-garage-rajsingh-info-v1beta1-garagecluster
-  failurePolicy: Fail
-  name: vgarageclusterv1beta1.kb.io
-  rules:
-  - apiGroups:
-    - garage.rajsingh.info
-    apiVersions:
-    - v1beta1
-    operations:
-    - CREATE
-    - UPDATE
-    - DELETE
-    resources:
-    - garageclusters
   sideEffects: None
 - admissionReviewVersions:
   - v1

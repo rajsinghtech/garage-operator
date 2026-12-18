@@ -164,32 +164,6 @@ spec:
                 description: ClusterRef references the GarageCluster this key belongs
                   to
                 properties:
-                  kubeConfigSecretRef:
-                    description: |-
-                      KubeConfigSecretRef is reserved for a future remote Kubernetes client integration.
-                      It is currently rejected by admission because the operator does not use it.
-                    properties:
-                      key:
-                        description: The key of the secret to select from.  Must be
-                          a valid secret key.
-                        type: string
-                      name:
-                        default: ""
-                        description: |-
-                          Name of the referent.
-                          This field is effectively required, but due to backwards compatibility is
-                          allowed to be empty. Instances of this type with an empty value here are
-                          almost certainly wrong.
-                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-                        type: string
-                      optional:
-                        description: Specify whether the Secret or its key must be
-                          defined
-                        type: boolean
-                    required:
-                    - key
-                    type: object
-                    x-kubernetes-map-type: atomic
                   name:
                     description: Name of the GarageCluster resource.
                     maxLength: 253
@@ -424,8 +398,9 @@ spec:
             - message: clusterRef.name is immutable after creation
               rule: self.clusterRef.name == oldSelf.clusterRef.name
             - message: clusterRef.namespace is immutable after creation
-              rule: '!has(self.clusterRef.__namespace__) || !has(oldSelf.clusterRef.__namespace__)
-                || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__'
+              rule: has(self.clusterRef.__namespace__) == has(oldSelf.clusterRef.__namespace__)
+                && (!has(self.clusterRef.__namespace__) || self.clusterRef.__namespace__
+                == oldSelf.clusterRef.__namespace__)
             - message: importKey is immutable after creation
               rule: has(self.importKey) == has(oldSelf.importKey) && (!has(self.importKey)
                 || self.importKey == oldSelf.importKey)
@@ -446,7 +421,7 @@ spec:
                       description: BucketID is the bucket ID
                       type: string
                     globalAlias:
-                      description: GlobalAlias is the bucket's global alias
+                      description: GlobalAlias is the bucket's global alias (if set)
                       type: string
                     localAlias:
                       description: LocalAlias is this key's local alias for the bucket
@@ -535,40 +510,6 @@ spec:
                 description: CreatedAt is when the key was created in Garage
                 format: date-time
                 type: string
-              effectivePermissions:
-                description: |-
-                  EffectivePermissions is retained for API compatibility but is not currently
-                  populated. Status.Buckets reports Garage's authoritative effective bucket access.
-
-                  Deprecated: never populated by the operator. It will be removed in the next API version.
-                items:
-                  description: EffectivePermission shows the resolved permission for
-                    a bucket
-                  properties:
-                    bucketAlias:
-                      description: BucketAlias is the bucket's global alias (if set)
-                      type: string
-                    bucketId:
-                      description: BucketID is the bucket ID
-                      type: string
-                    owner:
-                      default: false
-                      description: Owner permission
-                      type: boolean
-                    read:
-                      default: false
-                      description: Read permission
-                      type: boolean
-                    source:
-                      description: Source indicates where this permission was defined
-                        ("bucket", "key", or "both")
-                      type: string
-                    write:
-                      default: false
-                      description: Write permission
-                      type: boolean
-                  type: object
-                type: array
               expiresAt:
                 description: ExpiresAt is when this key expires (if set)
                 format: date-time

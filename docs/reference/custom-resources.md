@@ -88,7 +88,7 @@ identity. It does not change the workload type of the default group or Manual
 | `storage.metadataFsync` | Enables fsync for metadata transactions. `GarageNode.spec.storage.metadataFsync` can override the cluster value for one node. |
 | `storage.dataFsync` | Enables fsync for data block writes. `GarageNode.spec.storage.dataFsync` can override the cluster value for one node. |
 | `storage.nodeLocalPools` | Additive selector-driven HostPath identities. Each selected Kubernetes Node gets one Garage role; the pool is not a replication group or failure domain. When selected Nodes equal `replication.factor`, use `node-local-out-of-service` then `node-local-replace-identity` instead of ordinary retirement; see [Node-local pools](../node-local-pools.md#service-hold-and-refill-when-nodes-equal-the-replication-factor). |
-| `storage.layoutPolicy` | Overrides the cluster policy for the default PVC group only; node-local pools remain operator-owned. |
+| `storage.defaultGroupLayoutPolicy` | Overrides the cluster policy for the default PVC group only; node-local pools remain operator-owned. |
 | `storage.pvcRetentionPolicy` | Controls claims on StatefulSet deletion and scale-down (`Retain` or `Delete`). |
 | `storage.capacityReservePercent` | Reserves 0–50% of advertised capacity for overhead in Auto mode. |
 | `storage.podDisruptionBudget` | One PDB for the storage tier, including node-local pools. |
@@ -239,7 +239,7 @@ this operator.
 | `database` | `engine` (`lmdb`, `sqlite`, `fjall`), `lmdbMapSize`, `fjallBlockCacheSize` |
 | `blocks` | `size`, `ramBufferMax`, `maxConcurrentReads`, `maxConcurrentWritesPerRequest`, `compressionLevel`, `disableScrub`, `useLocalTZ` |
 | `discovery` | Kubernetes discovery or Consul catalog/agent, TLS credentials, tags, metadata, and datacenters |
-| `security` | `allowInsecureSecretPermissions`, `allowPunycode`; `security.tls` is retained but rejected because Garage removed `rpc_tls` |
+| `security` | `allowInsecureSecretPermissions`, `allowPunycode` |
 | `logging` | `level`, `syslog`, `journald` |
 | `workers` | `scrubTranquility`, `resyncWorkerCount` (1–8), `resyncTranquility` |
 | `monitoring` | `enabled`, `interval`, `additionalLabels`, `metricRelabelings` for the generated ServiceMonitor |
@@ -458,8 +458,8 @@ Expiry marks the resource and remote key but does not rotate credentials.
 identify the remote key and generated Secret. `clusterWide`, `permissions`, and
 `buckets` report observed access. `managedBucketGrants` and `clusterWide` also
 record controller ownership before and after remote mutations so a failed
-reconcile can revoke only grants it owns. `effectivePermissions` is retained
-for compatibility and is not currently populated; use `status.buckets`.
+reconcile can revoke only grants it owns. Use `status.buckets` to inspect
+observed bucket grants.
 Inspect `Ready`. Expiry is represented by `status.phase: Expired`, not by a
 `KeyExpired` condition; the older key condition constants remain for compatibility.
 
@@ -521,14 +521,10 @@ labels, annotations, token key, and optional endpoint key.
 The resource and its referenced `GarageCluster` must be in the same namespace:
 omit `clusterRef.namespace` or set it to the token's namespace. The generated
 Secret is namespace-local, and `GarageCluster.spec.admin.adminTokenSecretRef`
-cannot consume a Secret from another namespace. Although
-`GarageReferenceGrant.spec.from` includes `GarageAdminToken` for schema and
-status compatibility, a grant cannot make this static credential path
-cross-namespace.
+cannot consume a Secret from another namespace.
 
-This is not a Garage dynamic-token row: `name`, `expiresAt`, and
-`neverExpires` are compatibility fields and do not provide server-side scope,
-expiry, or revocation. `status.tokenId` is a short display fingerprint and
+This is not a Garage dynamic-token row: Garage static admin tokens have no
+server-side scope, expiry, or revocation. `status.tokenId` is a short display fingerprint and
 `status.tokenDigest` is the full hash used to detect Secret mutation without
 exposing the bearer. `status.phase`, `secretRef`, `observedGeneration`, and the
 `Ready` condition report reconciliation. The older token condition constants
@@ -664,17 +660,14 @@ keyed by `destination` (`activeJob`, `lastJob`, `lastResult`, `lastError`,
 
 ## Validation and compatibility-only fields
 
-Some fields remain in schemas to support conversion or old manifests but are
-rejected, warned, or ignored. Examples include `security.tls` (Garage removed
-`rpc_tls`), `publicEndpoint.externalIP`, `remoteClusters[].defaultCapacity`,
-arbitrary managed `volumeClaimTemplateSpec`, and
-`connectTo.clusterRef.kubeConfigSecretRef`. Read admission warnings and errors
-as the current contract.
+Some fields remain in schemas for compatibility but are warned or ignored
+(for example `remoteClusters[].defaultCapacity` and arbitrary managed
+`volumeClaimTemplateSpec`). Read admission warnings and errors as the current
+contract.
 
 For complete field-level descriptions, use the versioned generated schemas:
 
 - [`garagecluster_v1beta2.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagecluster_v1beta2.json)
-- [`garagecluster_v1beta1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagecluster_v1beta1.json)
 - [`garagebucket_v1beta1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagebucket_v1beta1.json)
 - [`garagekey_v1beta1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagekey_v1beta1.json)
 - [`garagenode_v1beta1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagenode_v1beta1.json)

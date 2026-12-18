@@ -736,7 +736,6 @@ jobs:
           test -n "$admission_ca"
           test -n "$conversion_ca"
           kubectl apply --dry-run=server -f config/samples/garage_v1beta2_garagecluster.yaml
-          kubectl apply --dry-run=server -f config/samples/garage_v1beta1_garagecluster.yaml
 
       - name: Delete Kubernetes 1.25 cluster
         if: always()

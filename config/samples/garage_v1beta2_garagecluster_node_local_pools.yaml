@@ -45,7 +45,7 @@ spec:
   deletionPolicy: Destroy
 
   # The cluster-level policy may remain Auto for an operator-managed gateway.
-  # storage.layoutPolicy below applies only to the default PVC group.
+  # storage.defaultGroupLayoutPolicy below applies only to the default PVC group.
   layoutPolicy: Auto
   replication:
     factor: 3
@@ -64,7 +64,7 @@ spec:
   storage:
     # Existing SMB/PVC GarageNodes remain user-owned. Named node-local pools are
     # still reconciled by the operator under this Manual default-group policy.
-    layoutPolicy: Manual
+    defaultGroupLayoutPolicy: Manual
     replicas: 0
 
     nodeLocalPools:

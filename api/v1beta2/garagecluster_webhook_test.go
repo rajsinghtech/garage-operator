@@ -156,7 +156,7 @@ func TestGarageClusterNameBoundsFollowOwnedWorkloadShape(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: strings.Repeat("m", 54)},
 		Spec: GarageClusterSpec{
 			LayoutPolicy: layoutPolicyAuto,
-			Storage:      &StorageSpec{Replicas: 11, LayoutPolicy: layoutPolicyManual},
+			Storage:      &StorageSpec{Replicas: 11, DefaultGroupLayoutPolicy: layoutPolicyManual},
 		},
 	}
 	if err := validateManagedGarageClusterName(manualDefault); err != nil {
@@ -164,7 +164,7 @@ func TestGarageClusterNameBoundsFollowOwnedWorkloadShape(t *testing.T) {
 	}
 	manualDefault.Name = strings.Repeat("s", 51)
 	manualDefault.Spec.LayoutPolicy = layoutPolicyManual
-	manualDefault.Spec.Storage.LayoutPolicy = layoutPolicyAuto
+	manualDefault.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyAuto
 	if err := validateManagedGarageClusterName(manualDefault); err == nil {
 		t.Fatal("per-tier Auto storage escaped the derived GarageNode Pod-name check")
 	}
@@ -743,7 +743,7 @@ func TestEffectiveStorageLayoutPolicy(t *testing.T) {
 		storage     *StorageSpec
 		wantStorage string
 	}{
-		{"storage override wins", layoutPolicyAuto, &StorageSpec{LayoutPolicy: layoutPolicyManual}, layoutPolicyManual},
+		{"storage override wins", layoutPolicyAuto, &StorageSpec{DefaultGroupLayoutPolicy: layoutPolicyManual}, layoutPolicyManual},
 		{"storage unset -> cluster default", layoutPolicyAuto, &StorageSpec{}, layoutPolicyAuto},
 		{"no storage tier -> cluster default", layoutPolicyManual, nil, layoutPolicyManual},
 	}
@@ -764,23 +764,23 @@ func TestGarageClusterValidator_RejectsStorageManualToAuto(t *testing.T) {
 		Spec: GarageClusterSpec{
 			LayoutPolicy: layoutPolicyAuto,
 			Storage: &StorageSpec{
-				Replicas:     1,
-				LayoutPolicy: layoutPolicyManual,
-				Metadata:     &VolumeConfig{},
-				Data:         &VolumeConfig{Type: VolumeTypeEmptyDir},
+				Replicas:                 1,
+				DefaultGroupLayoutPolicy: layoutPolicyManual,
+				Metadata:                 &VolumeConfig{},
+				Data:                     &VolumeConfig{Type: VolumeTypeEmptyDir},
 			},
 			Replication: &ReplicationConfig{Factor: 1},
 		},
 	}
 	// storage Manual -> Auto must be rejected even though cluster policy is Auto.
 	toAuto := old.DeepCopy()
-	toAuto.Spec.Storage.LayoutPolicy = layoutPolicyAuto
+	toAuto.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyAuto
 	if _, err := v.ValidateUpdate(context.Background(), old, toAuto); err == nil {
 		t.Fatalf("ValidateUpdate accepted storage Manual→Auto, want error")
 	}
 	// Clearing the override falls back to cluster Auto — also a Manual->Auto.
 	cleared := old.DeepCopy()
-	cleared.Spec.Storage.LayoutPolicy = ""
+	cleared.Spec.Storage.DefaultGroupLayoutPolicy = ""
 	if _, err := v.ValidateUpdate(context.Background(), old, cleared); err == nil {
 		t.Fatalf("ValidateUpdate accepted clearing storage Manual override (-> cluster Auto), want error")
 	}
@@ -814,27 +814,6 @@ func TestGarageClusterValidator_AllowsAutoToManualTransition(t *testing.T) {
 	}
 }
 
-func TestGarageClusterValidator_RejectsMinNodesHealthyWhenAllReplicasPaused(t *testing.T) {
-	cluster := &GarageCluster{
-		ObjectMeta: metav1.ObjectMeta{Name: "paused", Namespace: testNamespace},
-		Spec: GarageClusterSpec{
-			Storage: &StorageSpec{
-				Replicas: 0,
-				Metadata: &VolumeConfig{},
-				Data:     &VolumeConfig{Type: VolumeTypeEmptyDir},
-			},
-			Replication:      &ReplicationConfig{Factor: 1},
-			LayoutManagement: &LayoutManagementConfig{MinNodesHealthy: 1},
-		},
-	}
-
-	if err := cluster.validateLayoutManagement(); err == nil {
-		t.Fatalf("validateLayoutManagement accepted minNodesHealthy with zero replicas")
-	}
-}
-
-// TestGarageClusterValidator_RejectsGatewayMetadataEmptyDirMisconfig verifies
-// the gateway-tier metadata VolumeConfig is now validated the same way storage
 // is — an EmptyDir volume carrying PVC-only fields is rejected (issue #219).
 func TestGarageClusterValidator_RejectsGatewayMetadataEmptyDirMisconfig(t *testing.T) {
 	sc := "fast"
@@ -1068,7 +1047,7 @@ func TestGarageClusterValidator_GrandfathersOnlyUnchangedClaimTemplates(t *testi
 	}
 
 	manualCreate := base()
-	manualCreate.Spec.Storage.LayoutPolicy = layoutPolicyManual
+	manualCreate.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual
 	if _, err := manualCreate.validateGarageCluster(); err == nil ||
 		!strings.Contains(err.Error(), "volumeClaimTemplateSpec") {
 		t.Fatalf("new Manual shape bypassed claim-template rejection: %v", err)
@@ -1944,50 +1923,96 @@ func TestGarageClusterValidator_DatabaseEngineChangeGuarded(t *testing.T) {
 	}
 }
 
-func TestGarageClusterValidator_WarnsOnDeprecatedMinNodesHealthy(t *testing.T) {
-	v := &GarageClusterValidator{}
-	size := resource.MustParse("10Gi")
-	cluster := &GarageCluster{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-cluster", Namespace: "default"},
-		Spec: GarageClusterSpec{
-			Zone:        "zone-a",
-			Replication: &ReplicationConfig{Factor: 3},
-			Storage: &StorageSpec{
-				Replicas: 3,
-				Metadata: &VolumeConfig{Size: &size},
-				Data:     &VolumeConfig{Size: &size},
+func TestGarageClusterRoleDefaultingValidationAndImmutability(t *testing.T) {
+	ctx := context.Background()
+	defaulter := &GarageClusterDefaulter{}
+	validator := &GarageClusterValidator{}
+	oneGi := resource.MustParse("1Gi")
+
+	cases := []struct {
+		name string
+		spec GarageClusterSpec
+		want ClusterRole
+	}{
+		{
+			name: "storage",
+			spec: GarageClusterSpec{
+				Storage: &StorageSpec{Replicas: 1, Metadata: &VolumeConfig{Size: &oneGi}, Data: &VolumeConfig{Size: &oneGi}},
 			},
-			LayoutManagement: &LayoutManagementConfig{MinNodesHealthy: 2}, //nolint:staticcheck
+			want: ClusterRoleStorage,
+		},
+		{
+			name: "unified",
+			spec: GarageClusterSpec{
+				Storage: &StorageSpec{Replicas: 1, Metadata: &VolumeConfig{Size: &oneGi}, Data: &VolumeConfig{Size: &oneGi}},
+				Gateway: &GatewaySpec{Replicas: 1},
+			},
+			want: ClusterRoleUnified,
+		},
+		{
+			name: "edge gateway",
+			spec: GarageClusterSpec{
+				Gateway:   &GatewaySpec{Replicas: 1},
+				ConnectTo: &ConnectToConfig{ClusterRef: &ClusterReference{Name: "storage"}},
+			},
+			want: ClusterRoleEdgeGateway,
+		},
+		{
+			name: "management handle",
+			spec: GarageClusterSpec{
+				ConnectTo: &ConnectToConfig{
+					AdminAPIEndpoint:    "http://storage:3903",
+					AdminTokenSecretRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "admin-token"}, Key: "token"},
+				},
+			},
+			want: ClusterRoleManagementHandle,
 		},
 	}
-	warnings, err := v.ValidateCreate(context.Background(), cluster)
-	if err != nil {
-		t.Fatalf("unexpected create error: %v", err)
-	}
-	found := false
-	for _, w := range warnings {
-		if strings.Contains(w, "minNodesHealthy") && strings.Contains(w, "deprecated") {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("expected minNodesHealthy deprecation warning on create, got %v", warnings)
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &GarageCluster{
+				ObjectMeta: metav1.ObjectMeta{Name: "role-test", Namespace: "default"},
+				Spec:       tc.spec,
+			}
+			if err := defaulter.Default(ctx, c); err != nil {
+				t.Fatalf("Default: %v", err)
+			}
+			if c.Spec.Role != tc.want {
+				t.Fatalf("defaulted Role = %q, want %q", c.Spec.Role, tc.want)
+			}
+			if _, err := validator.ValidateCreate(ctx, c); err != nil {
+				t.Fatalf("ValidateCreate(%s): %v", tc.want, err)
+			}
+
+			bad := c.DeepCopy()
+			if tc.want == ClusterRoleStorage {
+				bad.Spec.Role = ClusterRoleUnified
+			} else {
+				bad.Spec.Role = ClusterRoleStorage
+			}
+			if _, err := validator.ValidateCreate(ctx, bad); err == nil || !strings.Contains(err.Error(), "does not match") {
+				t.Fatalf("mismatched role accepted: %v", err)
+			}
+		})
 	}
 
-	updated := cluster.DeepCopy()
-	warnings, err = v.ValidateUpdate(context.Background(), cluster, updated)
-	if err != nil {
-		t.Fatalf("unexpected update error: %v", err)
+	// Immutability check: Storage -> Unified rejected on update
+	old := &GarageCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "role-imm", Namespace: "default"},
+		Spec: GarageClusterSpec{
+			Role:        ClusterRoleStorage,
+			Replication: &ReplicationConfig{Factor: 1},
+			Storage:     &StorageSpec{Replicas: 1, Metadata: &VolumeConfig{Size: &oneGi}, Data: &VolumeConfig{Size: &oneGi}},
+		},
 	}
-	found = false
-	for _, w := range warnings {
-		if strings.Contains(w, "minNodesHealthy") && strings.Contains(w, "deprecated") {
-			found = true
-			break
-		}
+	if err := defaulter.Default(ctx, old); err != nil {
+		t.Fatal(err)
 	}
-	if !found {
-		t.Fatalf("expected minNodesHealthy deprecation warning on update, got %v", warnings)
+	upd := old.DeepCopy()
+	upd.Spec.Role = ClusterRoleUnified
+	upd.Spec.Gateway = &GatewaySpec{Replicas: 1}
+	if _, err := validator.ValidateUpdate(ctx, old, upd); err == nil || !strings.Contains(err.Error(), "spec.role is immutable") {
+		t.Fatalf("expected spec.role immutability error, got %v", err)
 	}
 }

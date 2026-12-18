@@ -8,7 +8,6 @@ These field tables come from the CRD schemas. Current version schemas are genera
 | --- | --- | --- |
 | GarageAdminToken | [v1beta1](garageadmintoken-v1beta1.md) | Namespaced |
 | GarageBucket | [v1beta1](garagebucket-v1beta1.md) | Namespaced |
-| GarageCluster | [v1beta1](garagecluster-v1beta1.md) | Namespaced |
 | GarageCluster | [v1beta2](garagecluster-v1beta2.md) | Namespaced |
 | GarageKey | [v1beta1](garagekey-v1beta1.md) | Namespaced |
 | GarageNode | [v1beta1](garagenode-v1beta1.md) | Namespaced |

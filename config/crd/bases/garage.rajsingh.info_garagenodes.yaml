@@ -1033,32 +1033,6 @@ spec:
                   ClusterRef references the GarageCluster this node belongs to.
                   The GarageNode inherits configuration from this cluster.
                 properties:
-                  kubeConfigSecretRef:
-                    description: |-
-                      KubeConfigSecretRef is reserved for a future remote Kubernetes client integration.
-                      It is currently rejected by admission because the operator does not use it.
-                    properties:
-                      key:
-                        description: The key of the secret to select from.  Must be
-                          a valid secret key.
-                        type: string
-                      name:
-                        default: ""
-                        description: |-
-                          Name of the referent.
-                          This field is effectively required, but due to backwards compatibility is
-                          allowed to be empty. Instances of this type with an empty value here are
-                          almost certainly wrong.
-                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-                        type: string
-                      optional:
-                        description: Specify whether the Secret or its key must be
-                          defined
-                        type: boolean
-                    required:
-                    - key
-                    type: object
-                    x-kubernetes-map-type: atomic
                   name:
                     description: Name of the GarageCluster resource.
                     maxLength: 253
@@ -1501,32 +1475,6 @@ spec:
                       Setting it is rejected because the operator has no remote-cluster client
                       integration for GarageNode reconciliation.
                     properties:
-                      kubeConfigSecretRef:
-                        description: |-
-                          KubeConfigSecretRef is reserved for a future remote Kubernetes client integration.
-                          It is currently rejected by admission because the operator does not use it.
-                        properties:
-                          key:
-                            description: The key of the secret to select from.  Must
-                              be a valid secret key.
-                            type: string
-                          name:
-                            default: ""
-                            description: |-
-                              Name of the referent.
-                              This field is effectively required, but due to backwards compatibility is
-                              allowed to be empty. Instances of this type with an empty value here are
-                              almost certainly wrong.
-                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-                            type: string
-                          optional:
-                            description: Specify whether the Secret or its key must
-                              be defined
-                            type: boolean
-                        required:
-                        - key
-                        type: object
-                        x-kubernetes-map-type: atomic
                       name:
                         description: Name of the GarageCluster resource.
                         maxLength: 253
@@ -1787,25 +1735,8 @@ spec:
                   without network.rpcPublicAddr, the operator derives rpc_public_addr from the
                   assigned ingress IP automatically.
                 properties:
-                  externalIP:
-                    description: |-
-                      ExternalIP is retained for API compatibility but is not supported.
-                      Setting it is rejected because the operator does not consume the explicit
-                      address mapping or template.
-                    properties:
-                      addressTemplate:
-                        description: AddressTemplate is retained for API compatibility
-                          but is unsupported.
-                        type: string
-                      addresses:
-                        additionalProperties:
-                          type: string
-                        description: Addresses is retained for API compatibility but
-                          is unsupported.
-                        type: object
-                    type: object
                   loadBalancer:
-                    description: LoadBalancer configuration
+                    description: LoadBalancer configuration (used when type is LoadBalancer)
                     properties:
                       annotations:
                         additionalProperties:
@@ -1829,7 +1760,7 @@ spec:
                         type: boolean
                     type: object
                   nodePort:
-                    description: NodePort configuration
+                    description: NodePort configuration (used when type is NodePort)
                     properties:
                       annotations:
                         additionalProperties:
@@ -1867,8 +1798,6 @@ spec:
                     enum:
                     - LoadBalancer
                     - NodePort
-                    - ExternalIP
-                    - Headless
                     type: string
                 required:
                 - type
@@ -3045,8 +2974,9 @@ spec:
             - message: clusterRef.name is immutable after creation
               rule: self.clusterRef.name == oldSelf.clusterRef.name
             - message: clusterRef.namespace is immutable after creation
-              rule: '!has(self.clusterRef.__namespace__) || !has(oldSelf.clusterRef.__namespace__)
-                || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__'
+              rule: has(self.clusterRef.__namespace__) == has(oldSelf.clusterRef.__namespace__)
+                && (!has(self.clusterRef.__namespace__) || self.clusterRef.__namespace__
+                == oldSelf.clusterRef.__namespace__)
             - message: backing is immutable after creation
               rule: '(has(self.backing) ? self.backing : ''StatefulSet'') == (has(oldSelf.backing)
                 ? oldSelf.backing : ''StatefulSet'')'

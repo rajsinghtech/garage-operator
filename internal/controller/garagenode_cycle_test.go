@@ -308,7 +308,7 @@ var _ = Describe("GarageNode graceful cycle", func() {
 		// Manual cluster + user-created node (no operator managed-by/tier labels).
 		cluster := mkCluster()
 		cluster.Spec.LayoutPolicy = LayoutPolicyManual
-		cluster.Spec.Storage.LayoutPolicy = LayoutPolicyManual
+		cluster.Spec.Storage.DefaultGroupLayoutPolicy = LayoutPolicyManual
 
 		node := &garagev1beta1.GarageNode{
 			ObjectMeta: metav1.ObjectMeta{

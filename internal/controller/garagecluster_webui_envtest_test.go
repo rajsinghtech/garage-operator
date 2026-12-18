@@ -148,18 +148,12 @@ var _ = Describe("spec.admin.webUI CRD schema", func() {
 		expectInvalid(c, "spec.admin.webUI requires a Garage workload")
 	})
 
-	It("enforces the same schema on the v1beta1 GarageCluster", func() {
-		legacy := &legacyGarageCluster{
+	It("rejects v1beta1 GarageCluster because v1beta1 is no longer served", func() {
+		legacy := &garagev1beta1.GarageCluster{ //nolint:staticcheck // verifying v1beta1 is unserved
 			ObjectMeta: metav1.ObjectMeta{Name: uniq("webui-legacy"), Namespace: ns},
-			Spec: garagev1beta1.GarageClusterSpec{
-				Replicas: 1,
-				Admin: &garagev1beta1.AdminConfig{WebUI: &garagev1beta1.WebUIConfig{
-					Hostname: "garage-ui.example.com",
-					Ingress:  &garagev1beta1.WebUIIngressConfig{},
-					Gateway:  &garagev1beta1.WebUIGatewayConfig{ParentRefs: []gatewayv1.ParentReference{{Name: "public"}}},
-				}},
-			},
+			Spec:       garagev1beta1.GarageClusterSpec{Replicas: 1},
 		}
-		expectInvalid(legacy, "exactly one of webUI.ingress or webUI.gateway must be set")
+		err := k8sClient.Create(ctx, legacy)
+		Expect(err).To(HaveOccurred(), "v1beta1 GarageCluster must not be served")
 	})
 })

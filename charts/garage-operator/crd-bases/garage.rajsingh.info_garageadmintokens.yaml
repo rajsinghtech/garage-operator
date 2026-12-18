@@ -82,32 +82,6 @@ spec:
                 description: ClusterRef references the GarageCluster this token belongs
                   to
                 properties:
-                  kubeConfigSecretRef:
-                    description: |-
-                      KubeConfigSecretRef is reserved for a future remote Kubernetes client integration.
-                      It is currently rejected by admission because the operator does not use it.
-                    properties:
-                      key:
-                        description: The key of the secret to select from.  Must be
-                          a valid secret key.
-                        type: string
-                      name:
-                        default: ""
-                        description: |-
-                          Name of the referent.
-                          This field is effectively required, but due to backwards compatibility is
-                          allowed to be empty. Instances of this type with an empty value here are
-                          almost certainly wrong.
-                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-                        type: string
-                      optional:
-                        description: Specify whether the Secret or its key must be
-                          defined
-                        type: boolean
-                    required:
-                    - key
-                    type: object
-                    x-kubernetes-map-type: atomic
                   name:
                     description: Name of the GarageCluster resource.
                     maxLength: 253
@@ -122,22 +96,6 @@ spec:
                 required:
                 - name
                 type: object
-              expiresAt:
-                description: |-
-                  ExpiresAt is retained for compatibility but rejected because static
-                  configured tokens have no Garage-side expiry or revocation record.
-                format: date-time
-                type: string
-              name:
-                description: |-
-                  Name is retained for compatibility but rejected because static bootstrap
-                  material has no Garage-side friendly name.
-                type: string
-              neverExpires:
-                description: |-
-                  NeverExpires is retained for compatibility. Static configured tokens are
-                  always non-expiring, so this field is deprecated and has no effect.
-                type: boolean
               secretTemplate:
                 description: SecretTemplate configures how the secret containing the
                   token is generated
@@ -258,12 +216,6 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
-              expiresAt:
-                description: |-
-                  ExpiresAt is deprecated and always cleared because static configured
-                  tokens have no Garage-side expiry record.
-                format: date-time
-                type: string
               observedGeneration:
                 description: ObservedGeneration is the last observed generation
                 format: int64

@@ -188,7 +188,7 @@ func (src *GarageCluster) ConvertTo(dstRaw conversion.Hub) error {
 			Replicas:                     src.Spec.Replicas,
 			PodTemplate:                  podTemplate,
 			RPCPublicAddr:                src.Spec.Storage.RPCPublicAddr,
-			LayoutPolicy:                 src.Spec.Storage.LayoutPolicy,
+			DefaultGroupLayoutPolicy:     src.Spec.Storage.LayoutPolicy,
 			MetadataSnapshotsDir:         src.Spec.Storage.MetadataSnapshotsDir,
 			MetadataAutoSnapshotInterval: src.Spec.Storage.MetadataAutoSnapshotInterval,
 			MetadataFsync:                src.Spec.Storage.MetadataFsync,
@@ -220,7 +220,13 @@ func (src *GarageCluster) ConvertTo(dstRaw conversion.Hub) error {
 	if err := src.restoreNodeLocalPools(dst); err != nil {
 		return err
 	}
-	return src.restoreGatewayTier(dst)
+	if err := src.restoreGatewayTier(dst); err != nil {
+		return err
+	}
+	if dst.Spec.Role == "" {
+		dst.Spec.Role = dst.InferredRole()
+	}
+	return nil
 }
 
 // ConvertFrom converts a v1beta2 GarageCluster (hub) into this v1beta1 form.
@@ -364,7 +370,7 @@ func (dst *GarageCluster) ConvertFrom(srcRaw conversion.Hub) error {
 		dst.Spec.Replicas = src.Spec.Storage.Replicas
 		dst.Spec.Storage = StorageConfig{
 			RPCPublicAddr:                src.Spec.Storage.RPCPublicAddr,
-			LayoutPolicy:                 src.Spec.Storage.LayoutPolicy,
+			LayoutPolicy:                 src.Spec.Storage.DefaultGroupLayoutPolicy,
 			MetadataSnapshotsDir:         src.Spec.Storage.MetadataSnapshotsDir,
 			MetadataAutoSnapshotInterval: src.Spec.Storage.MetadataAutoSnapshotInterval,
 			MetadataFsync:                src.Spec.Storage.MetadataFsync,
@@ -408,7 +414,7 @@ func (dst *GarageCluster) ConvertFrom(srcRaw conversion.Hub) error {
 		dst.Spec.Replicas = src.Spec.Storage.Replicas
 		dst.Spec.Storage = StorageConfig{
 			RPCPublicAddr:                src.Spec.Storage.RPCPublicAddr,
-			LayoutPolicy:                 src.Spec.Storage.LayoutPolicy,
+			LayoutPolicy:                 src.Spec.Storage.DefaultGroupLayoutPolicy,
 			MetadataSnapshotsDir:         src.Spec.Storage.MetadataSnapshotsDir,
 			MetadataAutoSnapshotInterval: src.Spec.Storage.MetadataAutoSnapshotInterval,
 			MetadataFsync:                src.Spec.Storage.MetadataFsync,

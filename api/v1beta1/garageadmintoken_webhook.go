@@ -140,15 +140,6 @@ func (v *GarageAdminTokenValidator) validateGarageAdminTokenWithOptions(_ contex
 		return warnings, fmt.Errorf("clusterRef.namespace must match metadata.namespace: GarageAdminToken provisions a local static bootstrap Secret, and GarageCluster credential refs cannot consume it across namespaces")
 	}
 
-	if obj.Spec.ExpiresAt != nil && obj.Spec.NeverExpires {
-		return warnings, fmt.Errorf("expiresAt and neverExpires are mutually exclusive")
-	}
-	if obj.Spec.ExpiresAt != nil {
-		return warnings, fmt.Errorf("expiresAt is unsupported for static bootstrap material; Garage does not assign or revoke this token")
-	}
-	if obj.Spec.Name != "" {
-		return warnings, fmt.Errorf("spec.name is unsupported for static bootstrap material because no Garage Admin-token row is created")
-	}
 	if !allowUnchangedLegacy {
 		if err := ValidateGarageAdminTokenMaterialSpec(obj); err != nil {
 			return warnings, err

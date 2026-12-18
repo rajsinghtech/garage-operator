@@ -42,21 +42,6 @@ type GarageAdminTokenSpec struct {
 	// +required
 	ClusterRef ClusterReference `json:"clusterRef"`
 
-	// Name is retained for compatibility but rejected because static bootstrap
-	// material has no Garage-side friendly name.
-	// +optional
-	Name string `json:"name,omitempty"`
-
-	// ExpiresAt is retained for compatibility but rejected because static
-	// configured tokens have no Garage-side expiry or revocation record.
-	// +optional
-	ExpiresAt *metav1.Time `json:"expiresAt,omitempty"`
-
-	// NeverExpires is retained for compatibility. Static configured tokens are
-	// always non-expiring, so this field is deprecated and has no effect.
-	// +optional
-	NeverExpires bool `json:"neverExpires"`
-
 	// SecretTemplate configures how the secret containing the token is generated
 	// +optional
 	SecretTemplate *AdminTokenSecretTemplate `json:"secretTemplate,omitempty"`
@@ -113,11 +98,6 @@ type GarageAdminTokenStatus struct {
 	// +kubebuilder:validation:Enum=Pending;Creating;Ready;Deleting;Failed;Expired;Unknown
 	// +optional
 	Phase string `json:"phase,omitempty"`
-
-	// ExpiresAt is deprecated and always cleared because static configured
-	// tokens have no Garage-side expiry record.
-	// +optional
-	ExpiresAt *metav1.Time `json:"expiresAt,omitempty"`
 
 	// SecretRef references the created secret
 	// +optional

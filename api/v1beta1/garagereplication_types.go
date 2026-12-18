@@ -160,7 +160,6 @@ const LabelReplicationCredentialsValue = "true"
 // ReplicationEndpoint identifies one side of a replication. Exactly one of
 // clusterRef or endpoint must be set.
 // +kubebuilder:validation:XValidation:rule="has(self.clusterRef) != has(self.endpoint)",message="exactly one of clusterRef or endpoint must be set"
-// +kubebuilder:validation:XValidation:rule="!has(self.clusterRef) || !has(self.clusterRef.kubeConfigSecretRef)",message="clusterRef.kubeConfigSecretRef is not supported"
 type ReplicationEndpoint struct {
 	// ClusterRef references a GarageCluster (operator-managed or a
 	// management handle). The S3 endpoint and region are resolved from it.

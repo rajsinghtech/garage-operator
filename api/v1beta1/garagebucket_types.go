@@ -24,7 +24,7 @@ import (
 
 // GarageBucketSpec defines the desired state of GarageBucket
 // +kubebuilder:validation:XValidation:rule="self.clusterRef.name == oldSelf.clusterRef.name",message="clusterRef.name is immutable after creation"
-// +kubebuilder:validation:XValidation:rule="!has(self.clusterRef.__namespace__) || !has(oldSelf.clusterRef.__namespace__) || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__",message="clusterRef.namespace is immutable after creation"
+// +kubebuilder:validation:XValidation:rule="has(self.clusterRef.__namespace__) == has(oldSelf.clusterRef.__namespace__) && (!has(self.clusterRef.__namespace__) || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__)",message="clusterRef.namespace is immutable after creation"
 // +kubebuilder:validation:XValidation:rule="!has(self.websiteExposure) || (has(self.website) && has(self.website.enabled) && self.website.enabled)",message="websiteExposure requires spec.website.enabled: true"
 type GarageBucketSpec struct {
 	// ClusterRef references the GarageCluster this bucket belongs to
@@ -695,7 +695,7 @@ type WebsiteParentStatus struct {
 // +kubebuilder:resource:shortName=gb,categories=garage,singular=garagebucket
 // +kubebuilder:printcolumn:name="Cluster",type="string",JSONPath=".spec.clusterRef.name"
 // +kubebuilder:printcolumn:name="Alias",type="string",JSONPath=".status.globalAlias"
-// +kubebuilder:printcolumn:name="Bucket ID",type="string",JSONPath=".status.bucketId"
+// +kubebuilder:printcolumn:name="Bucket ID",type="string",JSONPath=".status.bucketId",priority=1
 // +kubebuilder:printcolumn:name="Size",type="string",JSONPath=".status.size"
 // +kubebuilder:printcolumn:name="Objects",type="integer",JSONPath=".status.quotaUsage.objectCount"
 // +kubebuilder:printcolumn:name="Website",type="boolean",JSONPath=".status.websiteEnabled"

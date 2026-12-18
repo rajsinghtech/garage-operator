@@ -1763,28 +1763,6 @@ func TestGarageAdminTokenValidator_CrossNamespaceClusterRef_GrantCannotMakeStati
 	}
 }
 
-func TestGarageAdminTokenValidator_RejectsFakeDynamicSemantics(t *testing.T) {
-	v := &GarageAdminTokenValidator{}
-	for _, token := range []*GarageAdminToken{
-		{
-			ObjectMeta: metav1.ObjectMeta{Name: "named", Namespace: testSourceNS},
-			Spec: GarageAdminTokenSpec{
-				ClusterRef: ClusterReference{Name: testCluster}, Name: "not-a-server-side-name",
-			},
-		},
-		{
-			ObjectMeta: metav1.ObjectMeta{Name: "expiring", Namespace: testSourceNS},
-			Spec: GarageAdminTokenSpec{
-				ClusterRef: ClusterReference{Name: testCluster}, ExpiresAt: &metav1.Time{Time: time.Now().Add(time.Hour)},
-			},
-		},
-	} {
-		if _, err := v.validateGarageAdminToken(context.Background(), token); err == nil || !strings.Contains(err.Error(), "unsupported") {
-			t.Fatalf("misleading static-token semantics were accepted: %v", err)
-		}
-	}
-}
-
 func TestGarageAdminTokenValidator_DeleteRequiresClusterDereference(t *testing.T) {
 	scheme := fakeScheme(t)
 	if err := v1beta2.AddToScheme(scheme); err != nil {
@@ -4023,22 +4001,6 @@ func TestGarageKeyValidator_ImportKeyIsImmutable(t *testing.T) {
 	}
 }
 
-func TestBucketAndKeyValidators_RejectUnsupportedKubeConfigReference(t *testing.T) {
-	selector := &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "remote-kubeconfig"}}
-	bucket := &GarageBucket{ObjectMeta: metav1.ObjectMeta{Name: testBucket, Namespace: testSourceNS}, Spec: GarageBucketSpec{
-		ClusterRef: ClusterReference{Name: testCluster, KubeConfigSecretRef: selector}, GlobalAlias: testValidBucketAlias,
-	}}
-	if _, err := (&GarageBucketValidator{Client: fake.NewClientBuilder().WithScheme(fakeScheme(t)).Build()}).ValidateCreate(context.Background(), bucket); err == nil {
-		t.Fatal("GarageBucket accepted unsupported kubeConfigSecretRef")
-	}
-	key := &GarageKey{ObjectMeta: metav1.ObjectMeta{Name: testKey, Namespace: testSourceNS}, Spec: GarageKeySpec{
-		ClusterRef: ClusterReference{Name: testCluster, KubeConfigSecretRef: selector}, AllBuckets: &AllBucketsPermission{Read: true},
-	}}
-	if _, err := (&GarageKeyValidator{Client: fake.NewClientBuilder().WithScheme(fakeScheme(t)).Build()}).ValidateCreate(context.Background(), key); err == nil {
-		t.Fatal("GarageKey accepted unsupported kubeConfigSecretRef")
-	}
-}
-
 func TestGarageKey_ExpiresAt_MutuallyExclusiveWithNeverExpires(t *testing.T) {
 	v := &GarageKeyValidator{Client: fake.NewClientBuilder().WithScheme(fakeScheme(t)).Build()}
 	key := &GarageKey{
@@ -4408,40 +4370,6 @@ func TestBucketRef_UnmarshalJSON_InGarageKeyList(t *testing.T) {
 	ref := key.Spec.BucketPermissions[0].BucketRef
 	if ref == nil || ref.Name != testBucket {
 		t.Errorf("expected BucketRef.Name=%s, got %+v", testBucket, ref)
-	}
-}
-
-func TestGarageCluster_ValidateLayoutManagement(t *testing.T) {
-	tests := []struct {
-		name     string
-		replicas int32
-		lm       *LayoutManagementConfig
-		wantErr  bool
-		errMsg   string
-	}{
-		{"nil layoutManagement is valid", 3, nil, false, ""},
-		{"minNodesHealthy=0 is valid", 3, &LayoutManagementConfig{MinNodesHealthy: 0}, false, ""},                                                  //nolint:staticcheck
-		{"minNodesHealthy equals replicas is valid", 3, &LayoutManagementConfig{MinNodesHealthy: 3}, false, ""},                                    //nolint:staticcheck
-		{"minNodesHealthy less than replicas is valid", 5, &LayoutManagementConfig{MinNodesHealthy: 3}, false, ""},                                 //nolint:staticcheck
-		{"minNodesHealthy exceeds replicas is rejected", 3, &LayoutManagementConfig{MinNodesHealthy: 4}, true, "cannot exceed replicas"},           //nolint:staticcheck
-		{"minNodesHealthy=1 with explicit replicas=0 is rejected", 0, &LayoutManagementConfig{MinNodesHealthy: 1}, true, "cannot exceed replicas"}, //nolint:staticcheck
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cluster := &GarageCluster{
-				Spec: GarageClusterSpec{
-					Replicas:         tt.replicas,
-					LayoutManagement: tt.lm,
-				},
-			}
-			err := cluster.validateLayoutManagement()
-			if (err != nil) != tt.wantErr {
-				t.Errorf("validateLayoutManagement() error = %v, wantErr %v", err, tt.wantErr)
-			}
-			if tt.wantErr && err != nil && tt.errMsg != "" && !strings.Contains(err.Error(), tt.errMsg) {
-				t.Errorf("validateLayoutManagement() error = %v, want containing %q", err, tt.errMsg)
-			}
-		})
 	}
 }
 
@@ -5487,53 +5415,5 @@ func TestGarageCluster_DatabaseEngineChangeGuarded(t *testing.T) {
 	}
 	if !foundWarn {
 		t.Fatalf("expected warning mentioning %s, got %v", AnnotationDatabaseEngineConverted, warnings)
-	}
-}
-
-func TestGarageCluster_WarnsOnDeprecatedMinNodesHealthy(t *testing.T) {
-	v := &GarageClusterValidator{}
-	size := resource.MustParse("10Gi")
-	cluster := &GarageCluster{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-cluster", Namespace: "default"},
-		Spec: GarageClusterSpec{
-			Replicas:    3,
-			Zone:        "zone-a",
-			Replication: &ReplicationConfig{Factor: 3},
-			Storage: StorageConfig{
-				Metadata: &VolumeConfig{Size: &size},
-				Data:     &VolumeConfig{Size: &size},
-			},
-			LayoutManagement: &LayoutManagementConfig{MinNodesHealthy: 2}, //nolint:staticcheck
-		},
-	}
-	warnings, err := v.ValidateCreate(context.Background(), cluster)
-	if err != nil {
-		t.Fatalf("unexpected create error: %v", err)
-	}
-	found := false
-	for _, w := range warnings {
-		if strings.Contains(w, "minNodesHealthy") && strings.Contains(w, "deprecated") {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("expected minNodesHealthy deprecation warning on create, got %v", warnings)
-	}
-
-	updated := cluster.DeepCopy()
-	warnings, err = v.ValidateUpdate(context.Background(), cluster, updated)
-	if err != nil {
-		t.Fatalf("unexpected update error: %v", err)
-	}
-	found = false
-	for _, w := range warnings {
-		if strings.Contains(w, "minNodesHealthy") && strings.Contains(w, "deprecated") {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("expected minNodesHealthy deprecation warning on update, got %v", warnings)
 	}
 }

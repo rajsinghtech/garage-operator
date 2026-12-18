@@ -23,6 +23,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -76,16 +77,6 @@ func TestGrantTargetNamespaces(t *testing.T) {
 				},
 			},
 			want: []string{nsStorage},
-		},
-		{
-			name: "admin token with explicit same-ns cluster ref",
-			obj: &garagev1beta1.GarageAdminToken{
-				ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: nsApp},
-				Spec: garagev1beta1.GarageAdminTokenSpec{
-					ClusterRef: garagev1beta1.ClusterReference{Namespace: nsApp},
-				},
-			},
-			want: nil,
 		},
 		{
 			name: "key with two bucket refs into same ns dedups",
@@ -246,5 +237,44 @@ func TestNamespaceSelectorGrantRequests(t *testing.T) {
 	want := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(selectorGrant)}
 	if reqs[0] != want {
 		t.Fatalf("namespaceSelectorGrantRequests = %v, want %v", reqs[0], want)
+	}
+}
+
+func TestGarageReferenceGrantReconcileSetsObservedGeneration(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := garagev1beta1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	grant := &garagev1beta1.GarageReferenceGrant{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "allow-team-b",
+			Namespace:  "storage-admin",
+			Generation: 4,
+		},
+		Spec: garagev1beta1.GarageReferenceGrantSpec{
+			From: []garagev1beta1.ReferenceGrantFrom{{Kind: "GarageKey", Namespace: "team-b"}},
+			To:   []garagev1beta1.ReferenceGrantTo{{Kind: "GarageCluster", Name: "garage"}},
+		},
+	}
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithStatusSubresource(&garagev1beta1.GarageReferenceGrant{}).
+		WithObjects(grant).
+		Build()
+	r := &GarageReferenceGrantReconciler{Client: c}
+	if _, err := r.Reconcile(context.Background(), reconcile.Request{
+		NamespacedName: types.NamespacedName{Name: grant.Name, Namespace: grant.Namespace},
+	}); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	var got garagev1beta1.GarageReferenceGrant
+	if err := c.Get(context.Background(), types.NamespacedName{Name: grant.Name, Namespace: grant.Namespace}, &got); err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Status.ObservedGeneration != 4 {
+		t.Fatalf("ObservedGeneration = %d, want 4", got.Status.ObservedGeneration)
 	}
 }

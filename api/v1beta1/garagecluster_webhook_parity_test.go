@@ -271,10 +271,10 @@ func TestGarageClusterWebhookParity_Create(t *testing.T) {
 		{name: "storage Manual cluster", base: parityStorageHub, wantAllow: true,
 			mutate: func(h *v1beta2.GarageCluster) { h.Spec.LayoutPolicy = layoutPolicyManual }},
 		{name: "top-level Auto + storage.layoutPolicy Manual", base: parityStorageHub, wantAllow: true,
-			mutate: func(h *v1beta2.GarageCluster) { h.Spec.Storage.LayoutPolicy = layoutPolicyManual }},
+			mutate: func(h *v1beta2.GarageCluster) { h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual }},
 		{name: "storage.layoutPolicy Manual without default volumes", base: parityStorageHub, wantAllow: true,
 			mutate: func(h *v1beta2.GarageCluster) {
-				h.Spec.Storage.LayoutPolicy = layoutPolicyManual
+				h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual
 				h.Spec.Storage.Metadata = nil
 				h.Spec.Storage.Data = nil
 			}},
@@ -284,7 +284,7 @@ func TestGarageClusterWebhookParity_Create(t *testing.T) {
 		{name: "unified, cluster Manual (gateway Manual)", base: parityUnifiedHub, wantAllow: true,
 			mutate: func(h *v1beta2.GarageCluster) { h.Spec.LayoutPolicy = layoutPolicyManual }},
 		{name: "unified, storage Manual + gateway Auto", base: parityUnifiedHub, wantAllow: true,
-			mutate: func(h *v1beta2.GarageCluster) { h.Spec.Storage.LayoutPolicy = layoutPolicyManual }},
+			mutate: func(h *v1beta2.GarageCluster) { h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual }},
 		{name: "unified, gateway replicas 0", base: parityUnifiedHub, wantAllow: true,
 			mutate: func(h *v1beta2.GarageCluster) { h.Spec.Gateway.Replicas = 0 }},
 		{name: "unified, gateway over replica bound", base: parityUnifiedHub, wantAllow: false,
@@ -297,7 +297,7 @@ func TestGarageClusterWebhookParity_Create(t *testing.T) {
 		{name: "management handle", base: parityHandleHub, wantAllow: true},
 		{name: "node-local-only replicas 0", base: parityNodeLocalOnlyHub, wantAllow: true},
 		{name: "node-local-only, storage Manual", base: parityNodeLocalOnlyHub, wantAllow: true,
-			mutate: func(h *v1beta2.GarageCluster) { h.Spec.Storage.LayoutPolicy = layoutPolicyManual }},
+			mutate: func(h *v1beta2.GarageCluster) { h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual }},
 		{name: "node-local-only, cluster Manual", base: parityNodeLocalOnlyHub, wantAllow: true,
 			mutate: func(h *v1beta2.GarageCluster) { h.Spec.LayoutPolicy = layoutPolicyManual }},
 		{name: "node-local-only + gateway", base: parityNodeLocalOnlyHub, wantAllow: true,
@@ -305,7 +305,7 @@ func TestGarageClusterWebhookParity_Create(t *testing.T) {
 		{name: "mixed default pool + node-local", base: parityMixedHub, wantAllow: true},
 		{name: "mixed, storage Manual default pool + node-local", base: parityMixedHub, wantAllow: true,
 			mutate: func(h *v1beta2.GarageCluster) {
-				h.Spec.Storage.LayoutPolicy = layoutPolicyManual
+				h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual
 				h.Spec.Storage.Metadata = nil
 				h.Spec.Storage.Data = nil
 			}},
@@ -372,7 +372,7 @@ func TestGarageClusterWebhookParity_Create(t *testing.T) {
 			}},
 		{name: "unified, gateway metadata under storage-only Manual", base: parityUnifiedHub, wantAllow: true,
 			mutate: func(h *v1beta2.GarageCluster) {
-				h.Spec.Storage.LayoutPolicy = layoutPolicyManual
+				h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual
 				h.Spec.Gateway.Metadata = &v1beta2.VolumeConfig{Size: parityQuantity("1Gi")}
 			}},
 		{name: "unified, gateway metadata paths", base: parityUnifiedHub, wantAllow: false,
@@ -472,17 +472,17 @@ func TestGarageClusterWebhookParity_Update(t *testing.T) {
 				h.Spec.Image = "dxflrs/garage:v2.1.0"
 			}},
 		{name: "storage replicas 0 under storage Manual", base: parityStorageHub, wantAllow: true,
-			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Storage.LayoutPolicy = layoutPolicyManual },
+			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual },
 			mutate:  func(h *v1beta2.GarageCluster) { h.Spec.Storage.Replicas = 0 }},
 		{name: "storage replicas change under storage Manual with config change", base: parityStorageHub, wantAllow: true,
-			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Storage.LayoutPolicy = layoutPolicyManual },
+			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual },
 			mutate: func(h *v1beta2.GarageCluster) {
 				h.Spec.Storage.Replicas = 1
 				h.Spec.Image = "dxflrs/garage:v2.1.0"
 			}},
 		{name: "storage Manual without default volumes: image change", base: parityStorageHub, wantAllow: true,
 			prepare: func(h *v1beta2.GarageCluster) {
-				h.Spec.Storage.LayoutPolicy = layoutPolicyManual
+				h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual
 				h.Spec.Storage.Metadata = nil
 				h.Spec.Storage.Data = nil
 			},
@@ -500,21 +500,21 @@ func TestGarageClusterWebhookParity_Update(t *testing.T) {
 			prepare: func(h *v1beta2.GarageCluster) { h.Spec.LayoutPolicy = layoutPolicyManual },
 			mutate:  func(h *v1beta2.GarageCluster) { h.Spec.LayoutPolicy = layoutPolicyAuto }},
 		{name: "storage Auto -> Manual override", base: parityStorageHub, wantAllow: true,
-			mutate: func(h *v1beta2.GarageCluster) { h.Spec.Storage.LayoutPolicy = layoutPolicyManual }},
+			mutate: func(h *v1beta2.GarageCluster) { h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual }},
 		{name: "storage Manual override -> Auto", base: parityStorageHub, wantAllow: false,
-			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Storage.LayoutPolicy = layoutPolicyManual },
-			mutate:  func(h *v1beta2.GarageCluster) { h.Spec.Storage.LayoutPolicy = layoutPolicyAuto }},
+			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual },
+			mutate:  func(h *v1beta2.GarageCluster) { h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyAuto }},
 		{name: "storage Manual override cleared (inherits Auto)", base: parityStorageHub, wantAllow: false,
-			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Storage.LayoutPolicy = layoutPolicyManual },
-			mutate:  func(h *v1beta2.GarageCluster) { h.Spec.Storage.LayoutPolicy = "" }},
-		{name: "unified: add gateway tier", base: parityStorageHub, wantAllow: true,
+			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual },
+			mutate:  func(h *v1beta2.GarageCluster) { h.Spec.Storage.DefaultGroupLayoutPolicy = "" }},
+		{name: "unified: add gateway tier (role immutable)", base: parityStorageHub, wantAllow: false,
 			mutate: func(h *v1beta2.GarageCluster) { h.Spec.Gateway = &v1beta2.GatewaySpec{Replicas: 1} }},
 		{name: "unified: scale gateway", base: parityUnifiedHub, wantAllow: true,
 			mutate: func(h *v1beta2.GarageCluster) { h.Spec.Gateway.Replicas = 3 }},
-		{name: "unified: remove gateway tier", base: parityUnifiedHub, wantAllow: true,
+		{name: "unified: remove gateway tier (role immutable)", base: parityUnifiedHub, wantAllow: false,
 			mutate: func(h *v1beta2.GarageCluster) { h.Spec.Gateway = nil }},
 		{name: "unified storage Manual: gateway scale", base: parityUnifiedHub, wantAllow: true,
-			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Storage.LayoutPolicy = layoutPolicyManual },
+			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual },
 			mutate:  func(h *v1beta2.GarageCluster) { h.Spec.Gateway.Replicas = 4 }},
 		{name: "unified: cluster Auto -> Manual (gateway Manual)", base: parityUnifiedHub, wantAllow: true,
 			mutate: func(h *v1beta2.GarageCluster) { h.Spec.LayoutPolicy = layoutPolicyManual }},
@@ -534,8 +534,8 @@ func TestGarageClusterWebhookParity_Update(t *testing.T) {
 			},
 			mutate: func(h *v1beta2.GarageCluster) { h.Spec.Storage.NodeLocalPools = h.Spec.Storage.NodeLocalPools[:1] }},
 		{name: "node-local-only: storage Manual -> Auto", base: parityNodeLocalOnlyHub, wantAllow: false,
-			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Storage.LayoutPolicy = layoutPolicyManual },
-			mutate:  func(h *v1beta2.GarageCluster) { h.Spec.Storage.LayoutPolicy = layoutPolicyAuto }},
+			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual },
+			mutate:  func(h *v1beta2.GarageCluster) { h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyAuto }},
 		// Retained PVCs from an earlier scale-down may still exist at replicas 0,
 		// so volumes and replicas cannot appear in the same update.
 		{name: "node-local-only: add default pool replicas and volumes at once", base: parityNodeLocalOnlyHub, wantAllow: false,
@@ -558,7 +558,7 @@ func TestGarageClusterWebhookParity_Update(t *testing.T) {
 		{name: "mixed: retire default pool to 0", base: parityMixedHub, wantAllow: true,
 			mutate: func(h *v1beta2.GarageCluster) { h.Spec.Storage.Replicas = 0 }},
 		{name: "mixed storage Manual: change default replicas", base: parityMixedHub, wantAllow: true,
-			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Storage.LayoutPolicy = layoutPolicyManual },
+			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual },
 			mutate:  func(h *v1beta2.GarageCluster) { h.Spec.Storage.Replicas = 0 }},
 		{name: "federated: add remote", base: parityFederatedHub, wantAllow: true,
 			mutate: func(h *v1beta2.GarageCluster) {
@@ -570,7 +570,7 @@ func TestGarageClusterWebhookParity_Update(t *testing.T) {
 		{name: "federated: scale down without AssumeConsistent", base: parityFederatedHub, wantAllow: false,
 			mutate: func(h *v1beta2.GarageCluster) { h.Spec.Storage.Replicas = 2 }},
 		{name: "federated storage Manual: scale down", base: parityFederatedHub, wantAllow: true,
-			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Storage.LayoutPolicy = layoutPolicyManual },
+			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual },
 			mutate:  func(h *v1beta2.GarageCluster) { h.Spec.Storage.Replicas = 2 }},
 		{name: "database engine change", base: parityStorageHub, wantAllow: false,
 			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Database = &v1beta2.DatabaseConfig{Engine: "lmdb"} },
@@ -586,7 +586,7 @@ func TestGarageClusterWebhookParity_Update(t *testing.T) {
 		{name: "metadata volume shrink", base: parityStorageHub, wantAllow: false,
 			mutate: func(h *v1beta2.GarageCluster) { h.Spec.Storage.Metadata.Size = parityQuantity("5Gi") }},
 		{name: "storage Manual: metadata volume shrink", base: parityStorageHub, wantAllow: true,
-			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Storage.LayoutPolicy = layoutPolicyManual },
+			prepare: func(h *v1beta2.GarageCluster) { h.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual },
 			mutate:  func(h *v1beta2.GarageCluster) { h.Spec.Storage.Metadata.Size = parityQuantity("5Gi") }},
 		{name: "edge gateway: scale", base: parityEdgeGatewayHub, wantAllow: true,
 			mutate: func(h *v1beta2.GarageCluster) { h.Spec.Gateway.Replicas = 3 }},

@@ -26,10 +26,6 @@ GarageKeySpec defines the desired state of GarageKey
 | `bucketPermissions[].read` | boolean | default: false | Read allows reading objects from the bucket. |
 | `bucketPermissions[].write` | boolean | default: false | Write allows writing objects to the bucket. |
 | `clusterRef` | object | required | ClusterRef references the GarageCluster this key belongs to |
-| `clusterRef.kubeConfigSecretRef` | object |  | KubeConfigSecretRef is reserved for a future remote Kubernetes client integration. It is currently rejected by admission because the operator does not use it. |
-| `clusterRef.kubeConfigSecretRef.key` | string | required | The key of the secret to select from. Must be a valid secret key. |
-| `clusterRef.kubeConfigSecretRef.name` | string | default: "" | Name of the referent. This field is effectively required, but due to backwards compatibility is allowed to be empty. Instances of this type with an empty value here are almost certainly wrong. More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names |
-| `clusterRef.kubeConfigSecretRef.optional` | boolean |  | Specify whether the Secret or its key must be defined |
 | `clusterRef.name` | string | required; max length: 253 | Name of the GarageCluster resource. |
 | `clusterRef.namespace` | string | max length: 63 | Namespace of the GarageCluster. Defaults to the referencing resource's namespace. Cross-namespace references require a GarageReferenceGrant where supported by the owning resource. GarageNode and GarageAdminToken reject them. |
 | `expiresAt` | string | format: "date-time" | ExpiresAt sets when this key expires. After this time Garage will reject requests using the key. The operator reports status.phase Expired once the key has expired but does NOT automatically delete or rotate the key. Mutually exclusive with neverExpires. |
@@ -71,7 +67,7 @@ GarageKeySpec defines the desired state of GarageKey
 
 - clusterRef.name is immutable after creation: `self.clusterRef.name == oldSelf.clusterRef.name`
 
-- clusterRef.namespace is immutable after creation: `!has(self.clusterRef.__namespace__) || !has(oldSelf.clusterRef.__namespace__) || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__`
+- clusterRef.namespace is immutable after creation: `has(self.clusterRef.__namespace__) == has(oldSelf.clusterRef.__namespace__) && (!has(self.clusterRef.__namespace__) || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__)`
 
 - importKey is immutable after creation: `has(self.importKey) == has(oldSelf.importKey) && (!has(self.importKey) || self.importKey == oldSelf.importKey)`
 
@@ -86,7 +82,7 @@ GarageKeyStatus defines the observed state of GarageKey
 | `accessKeyId` | string |  | AccessKeyID is the S3 access key ID |
 | `buckets` | array of object |  | Buckets lists buckets this key has access to |
 | `buckets[].bucketId` | string |  | BucketID is the bucket ID |
-| `buckets[].globalAlias` | string |  | GlobalAlias is the bucket's global alias |
+| `buckets[].globalAlias` | string |  | GlobalAlias is the bucket's global alias (if set) |
 | `buckets[].localAlias` | string |  | LocalAlias is this key's local alias for the bucket |
 | `buckets[].owner` | boolean | default: false | Owner permission |
 | `buckets[].read` | boolean | default: false | Read permission |
@@ -100,13 +96,6 @@ GarageKeyStatus defines the observed state of GarageKey
 | `conditions[].status` | string | required; enum: \["True", "False", "Unknown"\] | status of the condition, one of True, False, Unknown. |
 | `conditions[].type` | string | required; max length: 316; pattern: "^(\[a-z0-9\](\[-a-z0-9\]*\[a-z0-9\])?(\\.\[a-z0-9\](\[-a-z0-9\]*\[a-z0-9\])?)*/)?((\[A-Za-z0-9\]\[-A-Za-z0-9_.\]*)?\[A-Za-z0-9\])$" | type of condition in CamelCase or in foo.example.com/CamelCase. |
 | `createdAt` | string | format: "date-time" | CreatedAt is when the key was created in Garage |
-| `effectivePermissions` | array of object |  | EffectivePermissions is retained for API compatibility but is not currently populated. Status.Buckets reports Garage's authoritative effective bucket access. Deprecated: never populated by the operator. It will be removed in the next API version. |
-| `effectivePermissions[].bucketAlias` | string |  | BucketAlias is the bucket's global alias (if set) |
-| `effectivePermissions[].bucketId` | string |  | BucketID is the bucket ID |
-| `effectivePermissions[].owner` | boolean | default: false | Owner permission |
-| `effectivePermissions[].read` | boolean | default: false | Read permission |
-| `effectivePermissions[].source` | string |  | Source indicates where this permission was defined ("bucket", "key", or "both") |
-| `effectivePermissions[].write` | boolean | default: false | Write permission |
 | `expiresAt` | string | format: "date-time" | ExpiresAt is when this key expires (if set) |
 | `keyId` | string |  | KeyID is the Garage-assigned key ID |
 | `managedBucketGrants` | array of string |  | ManagedBucketGrants lists Garage bucket IDs with reserved or active operator ownership from this key's spec.bucketPermissions. IDs are recorded before the first remote mutation and removed only after exact convergence, allowing crash-safe removal or downgrade without touching manual grants. Cluster-wide spec.allBuckets ownership is represented by ClusterWide. |

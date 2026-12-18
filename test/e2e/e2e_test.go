@@ -6384,7 +6384,7 @@ spec:
   replication:
     factor: 1
   storage:
-    layoutPolicy: Manual
+    defaultGroupLayoutPolicy: Manual
     replicas: 0
     nodeLocalPools:
       - name: %s

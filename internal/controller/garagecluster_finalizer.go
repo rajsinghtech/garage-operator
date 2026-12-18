@@ -435,7 +435,7 @@ func (r *GarageClusterReconciler) transitiveGarageResourceDependencyTargets(
 			candidate := &clusters.Items[i]
 			candidateKey := client.ObjectKeyFromObject(candidate)
 			if _, known := targets[candidateKey]; known || candidate.Spec.ConnectTo == nil ||
-				candidate.Spec.ConnectTo.ClusterRef == nil || candidate.Spec.ConnectTo.ClusterRef.KubeConfigSecretRef != nil {
+				candidate.Spec.ConnectTo.ClusterRef == nil {
 				continue
 			}
 			ref := candidate.Spec.ConnectTo.ClusterRef
@@ -455,9 +455,6 @@ func (r *GarageClusterReconciler) transitiveGarageResourceDependencyTargets(
 func clusterReferenceTargetsAny(
 	ref garagev1beta1.ClusterReference, objectNamespace string, targets map[types.NamespacedName]struct{},
 ) bool {
-	if ref.KubeConfigSecretRef != nil {
-		return false
-	}
 	namespace := ref.Namespace
 	if namespace == "" {
 		namespace = objectNamespace

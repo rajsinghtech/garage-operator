@@ -967,8 +967,7 @@ func TestGarageNodeReconcileRejectsUnsupportedExternalIPPublicEndpoint(t *testin
 			Zone:       "zone-a",
 			Gateway:    true,
 			PublicEndpoint: &garagev1beta1.PublicEndpointConfig{
-				Type:       "ExternalIP",
-				ExternalIP: &garagev1beta1.ExternalIPEndpointConfig{Addresses: map[string]string{"node": "192.0.2.10"}},
+				Type: "ExternalIP",
 			},
 		},
 	}
@@ -986,7 +985,7 @@ func TestGarageNodeReconcileRejectsUnsupportedExternalIPPublicEndpoint(t *testin
 		t.Fatal(err)
 	}
 	if got.Status.Phase != PhaseFailed || len(got.Status.Conditions) == 0 ||
-		!strings.Contains(got.Status.Conditions[len(got.Status.Conditions)-1].Message, "spec.publicEndpoint.externalIP is not supported") {
+		!strings.Contains(got.Status.Conditions[len(got.Status.Conditions)-1].Message, "spec.publicEndpoint.type must be LoadBalancer or NodePort") {
 		t.Fatalf("status = %+v, want unsupported ExternalIP failure", got.Status)
 	}
 }
@@ -994,11 +993,10 @@ func TestGarageNodeReconcileRejectsUnsupportedExternalIPPublicEndpoint(t *testin
 func TestGarageClusterRuntimeConfigRejectsUnsupportedExternalIPPublicEndpoint(t *testing.T) {
 	cluster := &garagev1beta2.GarageCluster{Spec: garagev1beta2.GarageClusterSpec{
 		PublicEndpoint: &garagev1beta2.PublicEndpointConfig{
-			Type:       "ExternalIP",
-			ExternalIP: &garagev1beta2.ExternalIPEndpointConfig{AddressTemplate: "garage.example.test"},
+			Type: "ExternalIP",
 		},
 	}}
-	if err := validateGarageClusterRuntimeConfig(cluster); err == nil || !strings.Contains(err.Error(), "spec.publicEndpoint.externalIP is not supported") {
+	if err := validateGarageClusterRuntimeConfig(cluster); err == nil || !strings.Contains(err.Error(), "spec.publicEndpoint.type must be LoadBalancer or NodePort") {
 		t.Fatalf("unsupported ExternalIP runtime config accepted: %v", err)
 	}
 }

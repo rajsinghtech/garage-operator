@@ -237,7 +237,7 @@ func TestConvertFrom_StorageWithoutNodeLocalPools_NotAnnotated(t *testing.T) {
 func TestNodeLocalPoolsConversion_ZeroReplicaDefaultPoolNeedsNoDummyVolumes(t *testing.T) {
 	hub := nodeLocalPoolHub()
 	hub.Spec.LayoutPolicy = layoutPolicyAuto
-	hub.Spec.Storage.LayoutPolicy = layoutPolicyManual
+	hub.Spec.Storage.DefaultGroupLayoutPolicy = layoutPolicyManual
 	hub.Spec.Storage.Replicas = 0
 	hub.Spec.Storage.Metadata = nil
 	hub.Spec.Storage.Data = nil
@@ -473,7 +473,7 @@ func TestV1Beta1EquivalentWebhook_AllowsDynamicNodeLocalPoolMinHealthy(t *testin
 	hub.Spec.Storage.Replicas = 0
 	hub.Spec.Storage.Metadata = nil
 	hub.Spec.Storage.Data = nil
-	hub.Spec.LayoutManagement = &v1beta2.LayoutManagementConfig{MinNodesHealthy: 2} //nolint:staticcheck
+	hub.Spec.LayoutManagement = &v1beta2.LayoutManagementConfig{} //nolint:staticcheck
 	projected := &GarageCluster{}
 	if err := projected.ConvertFrom(hub); err != nil {
 		t.Fatalf("ConvertFrom: %v", err)

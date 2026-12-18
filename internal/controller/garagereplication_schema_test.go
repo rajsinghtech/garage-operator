@@ -21,7 +21,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	garagev1beta1 "github.com/rajsinghtech/garage-operator/api/v1beta1"
@@ -106,11 +105,6 @@ var _ = Describe("GarageReplication CRD schema", func() {
 		Entry("neither clusterRef nor endpoint", func(r *garagev1beta1.GarageReplication) {
 			r.Spec.Source.ClusterRef = nil
 		}, "exactly one of clusterRef or endpoint must be set"),
-		Entry("a kubeConfigSecretRef", func(r *garagev1beta1.GarageReplication) {
-			r.Spec.Source.ClusterRef.KubeConfigSecretRef = &corev1.SecretKeySelector{
-				LocalObjectReference: corev1.LocalObjectReference{Name: "kc"}, Key: "config",
-			}
-		}, "kubeConfigSecretRef is not supported"),
 		Entry("credentials in the URL", func(r *garagev1beta1.GarageReplication) {
 			r.Spec.Destination.Endpoint.URL = "https://GK1:secret@s3.example.com"
 		}, "spec.destination.endpoint.url"),

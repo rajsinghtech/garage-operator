@@ -59,7 +59,12 @@ func TestGarageClusterCRDLayoutSiteRoleSchema(t *testing.T) {
 		filepath.Join("..", "..", "config", "crd", "bases"),
 		filepath.Join("..", "..", "charts", "garage-operator", "crd-bases"),
 	} {
-		for _, versionName := range []string{"v1beta1", "v1beta2"} {
+		crdFile := filepath.Join(root, "garage.rajsingh.info_garageclusters.yaml")
+		v1beta1Ver := clusterCRDVersion(t, crdFile, "v1beta1")
+		if v1beta1Ver.Served {
+			t.Fatalf("%s v1beta1 should not be served", crdFile)
+		}
+		for _, versionName := range []string{"v1beta2"} {
 			t.Run(filepath.Base(filepath.Dir(root))+"/"+filepath.Base(root)+"/"+versionName, func(t *testing.T) {
 				version := clusterCRDVersion(t, filepath.Join(root, "garage.rajsingh.info_garageclusters.yaml"), versionName)
 				root := version.Schema.OpenAPIV3Schema

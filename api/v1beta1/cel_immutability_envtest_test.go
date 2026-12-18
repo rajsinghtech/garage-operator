@@ -342,5 +342,79 @@ func TestCELIdentityImmutabilityWithoutWebhooks(t *testing.T) {
 		if err := k8sClient.Update(ctx, toEdge); err == nil || !strings.Contains(err.Error(), "edge-gateway versus management-handle") {
 			t.Fatalf("expected handle->edge switch rejected, got %v", err)
 		}
+
+		// Explicit spec.role must match tier shape and is immutable once set.
+		badRole := &v1beta2.GarageCluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "cel-bad-role", Namespace: ns},
+			Spec: v1beta2.GarageClusterSpec{
+				Role:    v1beta2.ClusterRoleUnified,
+				Storage: &v1beta2.StorageSpec{Replicas: 1},
+			},
+		}
+		if err := k8sClient.Create(ctx, badRole); err == nil || !strings.Contains(err.Error(), "spec.role Unified requires") {
+			t.Fatalf("expected mismatched spec.role rejected, got %v", err)
+		}
+
+		roled := &v1beta2.GarageCluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "cel-roled-storage", Namespace: ns},
+			Spec: v1beta2.GarageClusterSpec{
+				Role:    v1beta2.ClusterRoleStorage,
+				Storage: &v1beta2.StorageSpec{Replicas: 1},
+			},
+		}
+		if err := k8sClient.Create(ctx, roled); err != nil {
+			t.Fatalf("create roled storage cluster: %v", err)
+		}
+		changeRole := roled.DeepCopy()
+		changeRole.Spec.Role = v1beta2.ClusterRoleUnified
+		changeRole.Spec.Gateway = &v1beta2.GatewaySpec{Replicas: 1}
+		if err := k8sClient.Update(ctx, changeRole); err == nil || !strings.Contains(err.Error(), "spec.role is immutable") {
+			t.Fatalf("expected spec.role change rejected, got %v", err)
+		}
+	})
+
+	t.Run("clusterRef.namespace omitted-to-set rejected by CEL", func(t *testing.T) {
+		key := &GarageKey{
+			ObjectMeta: metav1.ObjectMeta{Name: "cel-key-ns-tight", Namespace: ns},
+			Spec:       GarageKeySpec{ClusterRef: ClusterReference{Name: "garage"}},
+		}
+		if err := k8sClient.Create(ctx, key); err != nil {
+			t.Fatalf("create key: %v", err)
+		}
+		keyUpd := key.DeepCopy()
+		keyUpd.Spec.ClusterRef.Namespace = "other-ns"
+		if err := k8sClient.Update(ctx, keyUpd); err == nil || !strings.Contains(err.Error(), "clusterRef.namespace is immutable") {
+			t.Fatalf("expected key clusterRef.namespace omitted->set rejected, got %v", err)
+		}
+
+		bucket := &GarageBucket{
+			ObjectMeta: metav1.ObjectMeta{Name: "cel-bucket-ns-tight", Namespace: ns},
+			Spec:       GarageBucketSpec{ClusterRef: ClusterReference{Name: "garage"}},
+		}
+		if err := k8sClient.Create(ctx, bucket); err != nil {
+			t.Fatalf("create bucket: %v", err)
+		}
+		bucketUpd := bucket.DeepCopy()
+		bucketUpd.Spec.ClusterRef.Namespace = "other-ns"
+		if err := k8sClient.Update(ctx, bucketUpd); err == nil || !strings.Contains(err.Error(), "clusterRef.namespace is immutable") {
+			t.Fatalf("expected bucket clusterRef.namespace omitted->set rejected, got %v", err)
+		}
+
+		node := &GarageNode{
+			ObjectMeta: metav1.ObjectMeta{Name: "cel-node-ns-tight", Namespace: ns},
+			Spec: GarageNodeSpec{
+				ClusterRef: ClusterReference{Name: "garage"},
+				Zone:       "dc1",
+				Gateway:    true,
+			},
+		}
+		if err := k8sClient.Create(ctx, node); err != nil {
+			t.Fatalf("create node: %v", err)
+		}
+		nodeUpd := node.DeepCopy()
+		nodeUpd.Spec.ClusterRef.Namespace = "other-ns"
+		if err := k8sClient.Update(ctx, nodeUpd); err == nil || !strings.Contains(err.Error(), "clusterRef.namespace is immutable") {
+			t.Fatalf("expected node clusterRef.namespace omitted->set rejected, got %v", err)
+		}
 	})
 }

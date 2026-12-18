@@ -120,6 +120,11 @@ type GarageClusterDefaulter struct{}
 func (d *GarageClusterDefaulter) Default(ctx context.Context, obj *GarageCluster) error {
 	garageclusterlog.Info("default", "name", obj.Name)
 
+	if obj.Spec.Role == "" {
+		if inferred := obj.InferredRole(); inferred != "" {
+			obj.Spec.Role = inferred
+		}
+	}
 	if obj.Spec.LayoutPolicy == "" {
 		obj.Spec.LayoutPolicy = layoutPolicyAuto
 	}
@@ -198,7 +203,7 @@ func (v *GarageClusterValidator) ValidateUpdate(ctx context.Context, oldObj, new
 	if err := (&GarageClusterDefaulter{}).Default(ctx, oldDefaulted); err != nil {
 		return nil, err
 	}
-	allowUnchangedLegacy := equality.Semantic.DeepEqual(oldDefaulted.Spec, newObj.Spec)
+	allowUnchangedLegacy := equality.Semantic.DeepEqual(oldObj.Spec, newObj.Spec) || equality.Semantic.DeepEqual(oldDefaulted.Spec, newObj.Spec)
 
 	grandfatherManagedName, err := validateManagedGarageClusterNameUpdate(oldObj, newObj)
 	if err != nil {
@@ -283,7 +288,7 @@ func (v *GarageClusterValidator) ValidateUpdate(ctx context.Context, oldObj, new
 		return warnings, err
 	}
 	warnings = append(warnings, siteRoleWarnings...)
-	if oldObj.Status.StorageDrain != nil && !equality.Semantic.DeepEqual(oldObj.Spec, newObj.Spec) {
+	if oldObj.Status.StorageDrain != nil && !specUnchanged {
 		return warnings, fmt.Errorf("spec cannot change while status.storageDrain transaction %q is active; wait for its exact actor to complete", oldObj.Status.StorageDrain.TransactionID)
 	}
 	if oldObj.Status.StorageDrain != nil &&
@@ -295,7 +300,7 @@ func (v *GarageClusterValidator) ValidateUpdate(ctx context.Context, oldObj, new
 			newObj.Annotations[storageRolloutRecoveryAnnotation] == "" {
 			return warnings, fmt.Errorf("annotation %s cannot be removed until the exact status.storageRollout actor converges", storageRolloutRecoveryAnnotation)
 		}
-		if !equality.Semantic.DeepEqual(oldObj.Spec, newObj.Spec) {
+		if !specUnchanged {
 			if !storageRolloutRecoverySafeSpecChange(oldObj, newObj) {
 				// Name the transaction that actually froze the spec, and the exact
 				// actor it owns. The recovery annotation this branch used to name is
@@ -333,7 +338,7 @@ func (v *GarageClusterValidator) ValidateUpdate(ctx context.Context, oldObj, new
 	oldStorage := oldObj.EffectiveStorageLayoutPolicy()
 	newStorage := newObj.EffectiveStorageLayoutPolicy()
 	if oldStorage == layoutPolicyManual && newStorage != "" && newStorage != layoutPolicyManual {
-		return warnings, fmt.Errorf("spec.storage.layoutPolicy transition from Manual to Auto is not supported (one-way only) — see issue #190")
+		return warnings, fmt.Errorf("spec.storage.defaultGroupLayoutPolicy transition from Manual to Auto is not supported (one-way only) — see issue #190")
 	}
 	oldPools := nodeLocalPoolMap(oldObj)
 	newPools := nodeLocalPoolMap(newObj)
@@ -516,6 +521,9 @@ func garageClusterHasOnlyRetainedLegacyRPCSecretEnvironment(cluster *GarageClust
 }
 
 func validateGarageLayoutOwnershipUpdate(oldCluster, newCluster *GarageCluster) error {
+	if oldCluster.Spec.Role != "" && newCluster.Spec.Role != oldCluster.Spec.Role {
+		return fmt.Errorf("spec.role is immutable after creation (%s -> %s)", oldCluster.Spec.Role, newCluster.Spec.Role)
+	}
 	oldMode, oldTarget := garageLayoutOwnershipIdentity(oldCluster)
 	newMode, newTarget := garageLayoutOwnershipIdentity(newCluster)
 	if oldMode != newMode {
@@ -1094,11 +1102,6 @@ func (r *GarageCluster) validateGarageClusterWithOptions(allowLegacyConversionBu
 			warnings = append(warnings, w)
 		}
 	}
-	if r.Spec.Security != nil && r.Spec.Security.TLS != nil &&
-		(r.Spec.Security.TLS.Enabled || r.Spec.Security.TLS.CertSecretRef != nil ||
-			r.Spec.Security.TLS.KeySecretRef != nil || r.Spec.Security.TLS.CASecretRef != nil) {
-		return warnings, fmt.Errorf("spec.security.tls is unsupported: Garage removed the rpc_tls configuration; use the shared authenticated RPC protocol over a private network or a transparent service-mesh tunnel")
-	}
 	if value, requested := r.Annotations[drainPreparationAnnotation]; requested {
 		if value != stringTrue {
 			return warnings, fmt.Errorf("annotation %s must be \"true\" when present", drainPreparationAnnotation)
@@ -1268,10 +1271,6 @@ func (r *GarageCluster) validateGarageClusterWithOptions(allowLegacyConversionBu
 	if err := r.validateLayoutManagement(); err != nil {
 		return warnings, err
 	}
-	if r.Spec.LayoutManagement != nil && r.Spec.LayoutManagement.MinNodesHealthy > 0 { //nolint:staticcheck
-		warnings = append(warnings, "spec.layoutManagement.minNodesHealthy is deprecated and currently has no effect; it will be removed in the next API version")
-	}
-
 	if r.isMetadataEphemeral() {
 		warnings = append(warnings, "storage.metadata.type=EmptyDir: Node identity will be lost on pod restart")
 	}
@@ -1390,12 +1389,6 @@ func (r *GarageCluster) validateGarageClusterWithOptions(allowLegacyConversionBu
 func validateSupportedPublicEndpoint(endpoint *PublicEndpointConfig, field string) error {
 	if endpoint == nil {
 		return nil
-	}
-	if endpoint.Type == "ExternalIP" || endpoint.ExternalIP != nil {
-		return fmt.Errorf("%s.externalIP is not supported; use LoadBalancer, NodePort, or set spec.network.rpcPublicAddr", field)
-	}
-	if endpoint.Type == "Headless" {
-		return fmt.Errorf("%s type Headless is not supported: managed pods do not have an externally resolvable per-node DNS address; use LoadBalancer, NodePort, or set spec.network.rpcPublicAddr", field)
 	}
 	switch endpoint.Type {
 	case string(corev1.ServiceTypeLoadBalancer):
@@ -1564,7 +1557,7 @@ func garageClusterNameUpdateOnlyRetiresManagedActors(oldCluster, newCluster *Gar
 			oldCopy.Spec.Storage.Replicas = newCopy.Spec.Storage.Replicas
 			if oldCluster.EffectiveStorageLayoutPolicy() != layoutPolicyManual &&
 				newCluster.EffectiveStorageLayoutPolicy() == layoutPolicyManual {
-				oldCopy.Spec.Storage.LayoutPolicy = newCopy.Spec.Storage.LayoutPolicy
+				oldCopy.Spec.Storage.DefaultGroupLayoutPolicy = newCopy.Spec.Storage.DefaultGroupLayoutPolicy
 			}
 		}
 	}
@@ -1727,9 +1720,6 @@ func validateConsulDiscoveryConfig(discovery *DiscoveryConfig) (admission.Warnin
 	}
 	if strings.TrimSpace(consul.ServiceName) == "" {
 		return warnings, fmt.Errorf("spec.discovery.consul.serviceName is required when Consul discovery is enabled")
-	}
-	if consul.CACert != "" {
-		return warnings, fmt.Errorf("spec.discovery.consul.caCert cannot embed a certificate: Garage expects ca_cert to be a file path; use caCertSecretRef")
 	}
 	if (consul.ClientCertSecretRef == nil) != (consul.ClientKeySecretRef == nil) {
 		return warnings, fmt.Errorf("spec.discovery.consul.clientCertSecretRef and clientKeySecretRef must be configured together")
@@ -2326,6 +2316,18 @@ func (r *GarageCluster) validateTiers() error {
 		return fmt.Errorf("spec.storage and spec.connectTo are mutually exclusive; use spec.remoteClusters to federate storage sites")
 	}
 
+	if r.Spec.Role != "" {
+		inferred := r.InferredRole()
+		switch r.Spec.Role {
+		case ClusterRoleStorage, ClusterRoleUnified, ClusterRoleEdgeGateway, ClusterRoleManagementHandle:
+		default:
+			return fmt.Errorf("spec.role %q is invalid; must be one of Storage, Unified, EdgeGateway, ManagementHandle", r.Spec.Role)
+		}
+		if r.Spec.Role != inferred {
+			return fmt.Errorf("spec.role %q does not match the configured tiers (implied role: %s)", r.Spec.Role, inferred)
+		}
+	}
+
 	// connectTo without a gateway tier is allowed in exactly one case: a pure
 	// management handle (no storage, no gateway) that manages an external Garage's
 	// Admin-API state only — buckets, keys, layout — while some other system owns
@@ -2378,9 +2380,6 @@ func (r *GarageCluster) validateConnectToWithOptions(allowUnchangedLegacy bool) 
 	}
 	c := r.Spec.ConnectTo
 	if !allowUnchangedLegacy {
-		if c.ClusterRef != nil && c.ClusterRef.KubeConfigSecretRef != nil {
-			return fmt.Errorf("spec.connectTo.clusterRef.kubeConfigSecretRef is not supported; the operator can reference GarageClusters only through its configured Kubernetes client")
-		}
 		if c.ClusterRef != nil {
 			if err := garageconfig.ValidateNamespacedObjectReference(c.ClusterRef.Name, c.ClusterRef.Namespace, "spec.connectTo.clusterRef"); err != nil {
 				return err
@@ -3731,9 +3730,6 @@ func (r *GarageCluster) validateLayoutManagement() error {
 	if lm == nil {
 		return nil
 	}
-	if lm.MinNodesHealthy < 0 { //nolint:staticcheck
-		return fmt.Errorf("layoutManagement.minNodesHealthy: must be non-negative, got %d", lm.MinNodesHealthy) //nolint:staticcheck
-	}
 	// The CRD's enum and CEL rules enforce these at the API server; checking here
 	// as well keeps direct webhook callers and unit tests honest.
 	switch lm.SiteRole {
@@ -3747,15 +3743,6 @@ func (r *GarageCluster) validateLayoutManagement() error {
 		}
 	default:
 		return fmt.Errorf("layoutManagement.siteRole: unsupported value %q (must be %s or %s)", lm.SiteRole, LayoutSiteRoleWriter, LayoutSiteRoleFollower)
-	}
-	// Node-local pool cardinality is selected dynamically from Kubernetes
-	// Nodes, so static replica fields cannot provide a sound admission-time
-	// upper bound for mixed storage.
-	if lm.MinNodesHealthy > 0 && !r.HasNodeLocalPools() { //nolint:staticcheck
-		replicas := int(r.TotalReplicas())
-		if lm.MinNodesHealthy > replicas { //nolint:staticcheck
-			return fmt.Errorf("layoutManagement.minNodesHealthy (%d) cannot exceed total replicas (%d) — layout changes would never be applied", lm.MinNodesHealthy, replicas) //nolint:staticcheck
-		}
 	}
 	return nil
 }
