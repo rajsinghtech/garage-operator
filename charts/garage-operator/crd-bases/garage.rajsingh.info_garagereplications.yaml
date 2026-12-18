@@ -1615,9 +1615,10 @@ spec:
                 are the same cluster'
               rule: '!(has(self.source.clusterRef) && has(self.destination.clusterRef)
                 && self.source.clusterRef.name == self.destination.clusterRef.name
-                && (has(self.source.clusterRef.__namespace__) ? self.source.clusterRef.__namespace__
-                : ”) == (has(self.destination.clusterRef.__namespace__) ? self.destination.clusterRef.__namespace__
-                : ”)) || self.buckets.all(b, b.source != b.destination)'
+                && (has(self.source.clusterRef.__namespace__) == has(self.destination.clusterRef.__namespace__)
+                && (!has(self.source.clusterRef.__namespace__) || self.source.clusterRef.__namespace__
+                == self.destination.clusterRef.__namespace__))) || self.buckets.all(b,
+                b.source != b.destination)'
           status:
             description: GarageReplicationStatus defines the observed state of GarageReplication.
             properties:
