@@ -77,7 +77,7 @@ func TestGarageClusterCRDLayoutSiteRoleSchema(t *testing.T) {
 				if siteRole.Default != nil {
 					t.Fatalf("siteRole must have no CRD default, got %s", string(siteRole.Default.Raw))
 				}
-				var enum []string
+				enum := make([]string, 0, len(siteRole.Enum))
 				for _, value := range siteRole.Enum {
 					enum = append(enum, string(value.Raw))
 				}

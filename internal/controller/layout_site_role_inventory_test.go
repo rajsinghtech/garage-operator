@@ -48,7 +48,7 @@ var layoutWriteMethods = map[string]bool{
 // here AND given a Follower scenario: add the entry only after deciding what
 // the function does when ctx forbids layout writes.
 var layoutWriteCallAllowList = map[string]string{
-	"internal/garage/client.go:ApplyStagedLayoutChanges->ApplyClusterLayout":                                             "client-internal: both methods call guardLayoutWrite first",
+	"internal/garage/layout.go:ApplyStagedLayoutChanges->ApplyClusterLayout":                                             "client-internal: both methods call guardLayoutWrite first",
 	"internal/controller/layout_mutation_coordinator.go:stageAndApplyExclusiveLayoutWithCheck->ApplyStagedLayoutChanges": "generic apply after a stage; the guard refuses it",
 	"internal/controller/layout_mutation_coordinator.go:verifyCommittedLayout->UpdateClusterLayoutWithParams":            "re-stage only after this call's own Apply succeeded, which the guard refuses on a Follower",
 	"internal/controller/layout_mutation_coordinator.go:verifyCommittedLayout->ApplyStagedLayoutChanges":                 "re-apply only after this call's own Apply succeeded, which the guard refuses on a Follower",
@@ -64,8 +64,8 @@ var layoutWriteCallAllowList = map[string]string{
 	"internal/controller/garagenode_finalizer.go:removeStaleNodeRole->UpdateClusterLayout":                               "returns AwaitingLayoutWriter/PendingRoleRemoval",
 	"internal/controller/garagenode_finalizer.go:removeNodeFromExternalLayout->UpdateClusterLayout":                      "orphaned-finalize path: runs only after the parent cluster is gone, which a Follower cannot be before the writer removed its roles",
 	"internal/controller/node_local_pool_identity_replacement.go:swapNodeLocalIdentity->UpdateClusterLayout":             "refuses federated, connectTo, and layout-follower clusters before staging; the client guard is the backstop",
-	"internal/controller/block_resync_barrier.go:recoverClusterDrainApplyFailure->RevertClusterLayout":                   "reachable only after a staged removal, which the guard refuses",
-	"internal/controller/block_resync_barrier.go:recoverNodeDrainApplyFailure->RevertClusterLayout":                      "reachable only after a staged removal, which the guard refuses",
+	"internal/controller/block_resync_lifecycle.go:recoverClusterDrainApplyFailure->RevertClusterLayout":                 "reachable only after a staged removal, which the guard refuses",
+	"internal/controller/block_resync_lifecycle.go:recoverNodeDrainApplyFailure->RevertClusterLayout":                    "reachable only after a staged removal, which the guard refuses",
 }
 
 func repoRoot(t *testing.T) string {
