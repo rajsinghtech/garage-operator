@@ -24,6 +24,8 @@ import (
 	"go/token"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -127,12 +129,25 @@ func TestLayoutWritesAreUnaffectedWithoutTheMarker(t *testing.T) {
 // TestLayoutWritingMethodsCallGuardFirst keeps a future edit from reordering or
 // dropping the guard in any of the six methods.
 func TestLayoutWritingMethodsCallGuardFirst(t *testing.T) {
-	parsed, err := parser.ParseFile(token.NewFileSet(), "client.go", nil, 0)
+	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
 	}
+	fset := token.NewFileSet()
+	var decls []ast.Decl
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		parsed, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decls = append(decls, parsed.Decls...)
+	}
 	guarded := map[string]bool{}
-	for _, decl := range parsed.Decls {
+	for _, decl := range decls {
 		function, ok := decl.(*ast.FuncDecl)
 		if !ok || function.Recv == nil || len(function.Body.List) == 0 {
 			continue
