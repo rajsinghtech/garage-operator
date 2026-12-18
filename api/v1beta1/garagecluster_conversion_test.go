@@ -20,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 
 	v1beta2 "github.com/rajsinghtech/garage-operator/api/v1beta2"
 )
@@ -205,7 +206,7 @@ func TestConvert_MonitoringMetricRelabelingsRoundTrip(t *testing.T) {
 				MetricRelabelings: []monitoringv1.RelabelConfig{{
 					Action:       "drop",
 					SourceLabels: []monitoringv1.LabelName{"__name__"},
-					Regex:        testRelabel,
+					Regex:        ptr.To(testRelabel),
 				}},
 			},
 		},
@@ -218,8 +219,8 @@ func TestConvert_MonitoringMetricRelabelingsRoundTrip(t *testing.T) {
 	if up.Spec.Monitoring == nil || len(up.Spec.Monitoring.MetricRelabelings) != 1 {
 		t.Fatalf("v1beta2 monitoring.metricRelabelings missing after ConvertTo")
 	}
-	if up.Spec.Monitoring.MetricRelabelings[0].Regex != testRelabel {
-		t.Fatalf("v1beta2 metricRelabelings regex: got %q", up.Spec.Monitoring.MetricRelabelings[0].Regex)
+	if got := up.Spec.Monitoring.MetricRelabelings[0].Regex; got == nil || *got != testRelabel {
+		t.Fatalf("v1beta2 metricRelabelings regex: got %v", ptr.Deref(got, "<nil>"))
 	}
 
 	down := &GarageCluster{}
@@ -229,8 +230,8 @@ func TestConvert_MonitoringMetricRelabelingsRoundTrip(t *testing.T) {
 	if down.Spec.Monitoring == nil || len(down.Spec.Monitoring.MetricRelabelings) != 1 {
 		t.Fatalf("round-trip lost monitoring.metricRelabelings")
 	}
-	if down.Spec.Monitoring.MetricRelabelings[0].Regex != testRelabel {
-		t.Errorf("round-trip metricRelabelings regex: got %q want rpc_duration_.*", down.Spec.Monitoring.MetricRelabelings[0].Regex)
+	if got := down.Spec.Monitoring.MetricRelabelings[0].Regex; got == nil || *got != testRelabel {
+		t.Errorf("round-trip metricRelabelings regex: got %v want rpc_duration_.*", ptr.Deref(got, "<nil>"))
 	}
 }
 
