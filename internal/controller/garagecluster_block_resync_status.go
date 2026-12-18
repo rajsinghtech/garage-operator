@@ -286,19 +286,24 @@ func capacitylessGatewayNodeIDs(clusterStatus *garage.ClusterStatus) map[string]
 }
 
 // resyncQueueLength sums the per-node resync queue. Every resync worker on a
-// node reports the same node-wide queue (src/block/resync.rs), so take one
-// value per node rather than summing workers.
+// node reports the same node-wide idxqueue (src/block/resync.rs:100-103), so
+// take one value per node rather than summing workers, then add any hashes
+// still buffered in DeferredWorker (src/block/resync_queue.rs:374-385).
 func resyncQueueLength(workers *garage.ListWorkersResponse) int64 {
 	var total int64
 	for _, nodeWorkers := range workers.Success {
-		var nodeQueue uint64
+		var nodeQueue, deferredQueue uint64
 		for i := range nodeWorkers {
 			worker := &nodeWorkers[i]
+			if worker.Name == blockResyncDeferredWorkerName && worker.QueueLength != nil {
+				deferredQueue += *worker.QueueLength
+				continue
+			}
 			if isBlockResyncWorkerName(worker.Name) && worker.QueueLength != nil && *worker.QueueLength > nodeQueue {
 				nodeQueue = *worker.QueueLength
 			}
 		}
-		total += int64(nodeQueue)
+		total += int64(nodeQueue + deferredQueue)
 	}
 	return total
 }
