@@ -292,7 +292,7 @@ func TestGarageReferenceGrantCRDBucketScopeSchema(t *testing.T) {
 			if scope.Default != nil {
 				t.Fatalf("bucketScope must have no CRD default, got %s", string(scope.Default.Raw))
 			}
-			var enum []string
+			enum := make([]string, 0, len(scope.Enum))
 			for _, value := range scope.Enum {
 				enum = append(enum, string(value.Raw))
 			}
