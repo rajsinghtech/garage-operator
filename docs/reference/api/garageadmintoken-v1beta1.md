@@ -13,15 +13,8 @@ GarageAdminTokenSpec defines the desired state of GarageAdminToken. GarageAdminT
 | Field path | Type | Constraints | Description |
 | --- | --- | --- | --- |
 | `clusterRef` | object | required | ClusterRef references the GarageCluster this token belongs to |
-| `clusterRef.kubeConfigSecretRef` | object |  | KubeConfigSecretRef is reserved for a future remote Kubernetes client integration. It is currently rejected by admission because the operator does not use it. |
-| `clusterRef.kubeConfigSecretRef.key` | string | required | The key of the secret to select from. Must be a valid secret key. |
-| `clusterRef.kubeConfigSecretRef.name` | string | default: "" | Name of the referent. This field is effectively required, but due to backwards compatibility is allowed to be empty. Instances of this type with an empty value here are almost certainly wrong. More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names |
-| `clusterRef.kubeConfigSecretRef.optional` | boolean |  | Specify whether the Secret or its key must be defined |
 | `clusterRef.name` | string | required; max length: 253 | Name of the GarageCluster resource. |
 | `clusterRef.namespace` | string | max length: 63 | Namespace of the GarageCluster. Defaults to the referencing resource's namespace. Cross-namespace references require a GarageReferenceGrant where supported by the owning resource. GarageNode and GarageAdminToken reject them. |
-| `expiresAt` | string | format: "date-time" | ExpiresAt is retained for compatibility but rejected because static configured tokens have no Garage-side expiry or revocation record. |
-| `name` | string |  | Name is retained for compatibility but rejected because static bootstrap material has no Garage-side friendly name. |
-| `neverExpires` | boolean |  | NeverExpires is retained for compatibility. Static configured tokens are always non-expiring, so this field is deprecated and has no effect. |
 | `secretTemplate` | object |  | SecretTemplate configures how the secret containing the token is generated |
 | `secretTemplate.annotations` | map of string |  | Annotations to add to the secret |
 | `secretTemplate.endpointKey` | string | default: "admin-endpoint"; max length: 253 | EndpointKey is the key name for the admin endpoint |
@@ -51,7 +44,6 @@ GarageAdminTokenStatus defines the observed state of GarageAdminToken
 | `conditions[].reason` | string | required; min length: 1; max length: 1024; pattern: "^\[A-Za-z\](\[A-Za-z0-9_,:\]*\[A-Za-z0-9_\])?$" | reason contains a programmatic identifier indicating the reason for the condition's last transition. Producers of specific condition types may define expected values and meanings for this field, and whether the values are considered a guaranteed API. The value should be a CamelCase string. This field may not be empty. |
 | `conditions[].status` | string | required; enum: \["True", "False", "Unknown"\] | status of the condition, one of True, False, Unknown. |
 | `conditions[].type` | string | required; max length: 316; pattern: "^(\[a-z0-9\](\[-a-z0-9\]*\[a-z0-9\])?(\\.\[a-z0-9\](\[-a-z0-9\]*\[a-z0-9\])?)*/)?((\[A-Za-z0-9\]\[-A-Za-z0-9_.\]*)?\[A-Za-z0-9\])$" | type of condition in CamelCase or in foo.example.com/CamelCase. |
-| `expiresAt` | string | format: "date-time" | ExpiresAt is deprecated and always cleared because static configured tokens have no Garage-side expiry record. |
 | `observedGeneration` | integer | format: "int64" | ObservedGeneration is the last observed generation |
 | `phase` | string | enum: \["Pending", "Creating", "Ready", "Deleting", "Failed", "Expired", "Unknown"\] | Phase represents the current phase |
 | `secretRef` | object |  | SecretRef references the created secret |

@@ -103,13 +103,6 @@ func TestRecursiveClusterRefResolutionValidatesEveryHop(t *testing.T) {
 		deleting   bool
 		wantPhrase string
 	}{
-		{
-			name: "remote kubeconfig",
-			ref: garagev1beta2.ClusterReference{Name: "storage", KubeConfigSecretRef: &corev1.SecretKeySelector{
-				LocalObjectReference: corev1.LocalObjectReference{Name: "remote"},
-			}},
-			wantPhrase: "kubeConfigSecretRef is not supported",
-		},
 		{name: "malformed name", ref: garagev1beta2.ClusterReference{Name: "../storage"}, wantPhrase: "is invalid"},
 		{name: "cross namespace", ref: garagev1beta2.ClusterReference{Name: "storage", Namespace: "other"}, wantPhrase: "must be empty or match"},
 		{name: "deleting target", ref: garagev1beta2.ClusterReference{Name: "storage"}, deleting: true, wantPhrase: "is deleting"},

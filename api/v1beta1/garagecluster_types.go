@@ -1242,10 +1242,6 @@ type ConsulDiscoveryConfig struct {
 	// +optional
 	ServiceName string `json:"serviceName,omitempty"`
 
-	// CACert is the CA certificate for TLS connection
-	// +optional
-	CACert string `json:"caCert,omitempty"`
-
 	// CACertSecretRef references a secret containing the CA certificate
 	// +optional
 	CACertSecretRef *corev1.SecretKeySelector `json:"caCertSecretRef,omitempty"`
@@ -1291,40 +1287,6 @@ type SecurityConfig struct {
 	// AllowPunycode allows punycode in bucket names
 	// +optional
 	AllowPunycode bool `json:"allowPunycode"`
-
-	// TLS configures TLS settings
-	// +optional
-	TLS *TLSConfig `json:"tls,omitempty"`
-}
-
-// TLSConfig is retained for API compatibility but rejected by admission because
-// Garage removed rpc_tls. Use a transparent tunnel or service mesh instead.
-//
-// IMPORTANT LIMITATION: Garage does NOT natively support TLS termination for its APIs
-// (S3, K2V, Web, Admin). TLS settings here only apply to RPC communication between
-// Garage nodes for internal replication and cluster coordination.
-//
-// For TLS on the S3/Admin APIs, use one of these approaches:
-// - Service mesh (Istio, Linkerd) with mTLS
-// - External load balancer with TLS termination
-// - Sidecar proxy (nginx, envoy) in the pod
-type TLSConfig struct {
-	// Enabled enables TLS for inter-node RPC communication.
-	// NOTE: This does NOT enable TLS for S3/Admin APIs - use a service mesh or load balancer for that.
-	// +optional
-	Enabled bool `json:"enabled"`
-
-	// CertSecretRef references a secret containing the TLS certificate for RPC
-	// +optional
-	CertSecretRef *corev1.SecretKeySelector `json:"certSecretRef,omitempty"`
-
-	// KeySecretRef references a secret containing the TLS private key for RPC
-	// +optional
-	KeySecretRef *corev1.SecretKeySelector `json:"keySecretRef,omitempty"`
-
-	// CASecretRef references a secret containing the CA certificate for verifying peer nodes
-	// +optional
-	CASecretRef *corev1.SecretKeySelector `json:"caSecretRef,omitempty"`
 }
 
 // LoggingConfig configures logging behavior for Garage nodes
@@ -1360,23 +1322,17 @@ type LoggingConfig struct {
 //   - Headless: rely on DNS headless service (requires each node to be DNS-resolvable)
 type PublicEndpointConfig struct {
 	// Type specifies how nodes are exposed to remote clusters for RPC
-	// +kubebuilder:validation:Enum=LoadBalancer;NodePort;ExternalIP;Headless
+	// +kubebuilder:validation:Enum=LoadBalancer;NodePort
 	// +required
 	Type string `json:"type"`
 
-	// LoadBalancer configuration
+	// LoadBalancer configuration (used when type is LoadBalancer)
 	// +optional
 	LoadBalancer *LoadBalancerEndpointConfig `json:"loadBalancer,omitempty"`
 
-	// NodePort configuration
+	// NodePort configuration (used when type is NodePort)
 	// +optional
 	NodePort *NodePortEndpointConfig `json:"nodePort,omitempty"`
-
-	// ExternalIP is retained for API compatibility but is not supported.
-	// Setting it is rejected because the operator does not consume the explicit
-	// address mapping or template.
-	// +optional
-	ExternalIP *ExternalIPEndpointConfig `json:"externalIP,omitempty"`
 }
 
 // LoadBalancerEndpointConfig for LoadBalancer exposure
@@ -1409,17 +1365,6 @@ type NodePortEndpointConfig struct {
 	// +kubebuilder:validation:Maximum=32767
 	// +optional
 	BasePort int32 `json:"basePort,omitempty"`
-}
-
-// ExternalIPEndpointConfig is retained for API compatibility but is unsupported.
-type ExternalIPEndpointConfig struct {
-	// Addresses is retained for API compatibility but is unsupported.
-	// +optional
-	Addresses map[string]string `json:"addresses,omitempty"`
-
-	// AddressTemplate is retained for API compatibility but is unsupported.
-	// +optional
-	AddressTemplate string `json:"addressTemplate,omitempty"`
 }
 
 // RemoteClusterConfig defines a Garage cluster in another Kubernetes cluster
@@ -1544,14 +1489,6 @@ type LayoutManagementConfig struct {
 	// AutoApply automatically applies staged layout changes
 	// +optional
 	AutoApply bool `json:"autoApply"`
-
-	// MinNodesHealthy is the minimum healthy nodes required before applying layout changes.
-	//
-	// Deprecated: MinNodesHealthy is currently a no-op and is ignored by the
-	// controller; it will be removed in the next API version.
-	// +kubebuilder:validation:Minimum=0
-	// +optional
-	MinNodesHealthy int `json:"minNodesHealthy,omitempty"`
 
 	// Drain is the layout-wide positive-capacity removal policy. It mirrors the
 	// v1beta2 hub so conversion preserves external/federated assertions even on

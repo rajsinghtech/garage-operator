@@ -18,20 +18,16 @@ package controller
 
 import (
 	"fmt"
-	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	garagev1beta1 "github.com/rajsinghtech/garage-operator/api/v1beta1"
 	garagev1beta2 "github.com/rajsinghtech/garage-operator/api/v1beta2"
@@ -39,7 +35,6 @@ import (
 
 // legacyGarageCluster is the deprecated v1beta1 GarageCluster, which these specs
 // deliberately exercise: its OpenAPI schema is still served.
-type legacyGarageCluster = garagev1beta1.GarageCluster //nolint:staticcheck // schema under test
 
 // These specs exercise the generated CRD schema (patterns, lengths, CEL) with
 // no admission webhook in front of it. They prove the API server itself
@@ -318,113 +313,5 @@ var _ = Describe("volumeAttributesClassName CRD schema", func() {
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: pvc.Name, Namespace: ns}, fresh)).To(Succeed())
 			Expect(fresh.Spec.VolumeAttributesClassName).To(BeNil())
 		})
-	})
-})
-
-// The v1beta1 GarageCluster schema is served alongside v1beta2 behind a
-// conversion webhook, which this suite has no way to run. To validate the
-// v1beta1 OpenAPI schema (pattern, length and CEL, including the cost budget)
-// in a real API server, start a second one that serves only v1beta1 with no
-// conversion.
-var _ = Describe("volumeAttributesClassName v1beta1 GarageCluster schema", Ordered, func() {
-	var (
-		env *envtest.Environment
-		c   client.Client
-	)
-
-	BeforeAll(func() {
-		options := envtest.CRDInstallOptions{Paths: []string{filepath.Join("..", "..", "config", "crd", "bases")}}
-		Expect(envtest.ReadCRDFiles(&options)).To(Succeed())
-		var crds []*apiextensionsv1.CustomResourceDefinition
-		for _, crd := range options.CRDs {
-			if crd.Spec.Names.Kind != "GarageCluster" {
-				continue
-			}
-			var versions []apiextensionsv1.CustomResourceDefinitionVersion
-			for _, v := range crd.Spec.Versions {
-				if v.Name == "v1beta1" {
-					v.Served, v.Storage = true, true
-					versions = append(versions, v)
-				}
-			}
-			Expect(versions).To(HaveLen(1))
-			crd.Spec.Versions = versions
-			crd.Spec.Conversion = nil
-			crds = append(crds, crd)
-		}
-		Expect(crds).To(HaveLen(1))
-
-		env = &envtest.Environment{CRDs: crds, ErrorIfCRDPathMissing: true}
-		if dir := getEnvTestBinaryDir(); dir != "" {
-			env.BinaryAssetsDirectory = dir
-		}
-		restCfg, err := env.Start()
-		Expect(err).NotTo(HaveOccurred())
-		c, err = client.New(restCfg, client.Options{Scheme: scheme.Scheme})
-		Expect(err).NotTo(HaveOccurred())
-	})
-
-	AfterAll(func() {
-		if env != nil {
-			Expect(env.Stop()).To(Succeed())
-		}
-	})
-
-	var seq int
-	v1beta1Cluster := func(mutate func(*legacyGarageCluster)) *legacyGarageCluster {
-		seq++
-		q := func(v string) *resource.Quantity { r := resource.MustParse(v); return &r }
-		cl := &legacyGarageCluster{
-			ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("vac-v1beta1-%d", seq), Namespace: "default"},
-			Spec: garagev1beta1.GarageClusterSpec{
-				Replicas: 1,
-				Storage: garagev1beta1.StorageConfig{
-					Metadata: &garagev1beta1.VolumeConfig{Size: q("1Gi")},
-					Data:     &garagev1beta1.VolumeConfig{Size: q("10Gi")},
-				},
-				Replication: &garagev1beta1.ReplicationConfig{Factor: 1},
-			},
-		}
-		mutate(cl)
-		return cl
-	}
-
-	It("accepts valid names on metadata, data and data paths", func() {
-		q := resource.MustParse("5Gi")
-		cl := v1beta1Cluster(func(cl *legacyGarageCluster) {
-			cl.Spec.Storage.Metadata.VolumeAttributesClassName = ptr.To("gold")
-			cl.Spec.Storage.Data = &garagev1beta1.VolumeConfig{Paths: []garagev1beta1.DataPath{{
-				Path: "/data/a", Capacity: &q,
-				Volume: &garagev1beta1.DataPathVolumeConfig{Size: &q, VolumeAttributesClassName: ptr.To("fast.tier")},
-			}}}
-		})
-		Expect(c.Create(ctx, cl)).To(Succeed())
-		stored := &legacyGarageCluster{}
-		Expect(c.Get(ctx, client.ObjectKeyFromObject(cl), stored)).To(Succeed())
-		Expect(*stored.Spec.Storage.Metadata.VolumeAttributesClassName).To(Equal("gold"))
-		Expect(*stored.Spec.Storage.Data.Paths[0].Volume.VolumeAttributesClassName).To(Equal("fast.tier"))
-	})
-
-	DescribeTable("rejects invalid names",
-		func(name string) {
-			cl := v1beta1Cluster(func(cl *legacyGarageCluster) { cl.Spec.Storage.Data.VolumeAttributesClassName = ptr.To(name) })
-			err := c.Create(ctx, cl)
-			Expect(err).To(HaveOccurred())
-			Expect(errors.IsInvalid(err)).To(BeTrue(), "got %v", err)
-		},
-		Entry("empty", ""),
-		Entry("uppercase", "Gold"),
-		Entry("underscore", "a_b"),
-		Entry("trailing dash", "gold-"),
-	)
-
-	It("rejects a class on an EmptyDir volume", func() {
-		cl := v1beta1Cluster(func(cl *legacyGarageCluster) {
-			cl.Spec.Storage.Metadata.Type = garagev1beta1.VolumeTypeEmptyDir
-			cl.Spec.Storage.Metadata.VolumeAttributesClassName = ptr.To("gold")
-		})
-		err := c.Create(ctx, cl)
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("volumeAttributesClassName"))
 	})
 })

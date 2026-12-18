@@ -105,6 +105,21 @@ func (r *GarageCluster) validateTiers() error {
 		return fmt.Errorf("spec.storage and spec.connectTo are mutually exclusive; use spec.remoteClusters to federate storage sites")
 	}
 
+	if r.Spec.Role != "" {
+		inferred := r.InferredRole()
+		switch r.Spec.Role {
+		case ClusterRoleStorage, ClusterRoleUnified, ClusterRoleEdgeGateway, ClusterRoleManagementHandle:
+		default:
+			return fmt.Errorf("spec.role %q is invalid; must be one of Storage, Unified, EdgeGateway, ManagementHandle", r.Spec.Role)
+		}
+		if r.Spec.Role != inferred {
+			if inferred == "" {
+				return fmt.Errorf("spec.role %q does not match the configured tiers", r.Spec.Role)
+			}
+			return fmt.Errorf("spec.role %q does not match the configured tiers (inferred %q); set spec.role to %s to match", r.Spec.Role, inferred, inferred)
+		}
+	}
+
 	// connectTo without a gateway tier is allowed in exactly one case: a pure
 	// management handle (no storage, no gateway) that manages an external Garage's
 	// Admin-API state only — buckets, keys, layout — while some other system owns
@@ -221,6 +236,10 @@ func (r *GarageCluster) validateZoneFrom() (admission.Warnings, error) {
 
 func (r *GarageCluster) validateStorageTier() error {
 	st := r.Spec.Storage
+	if st != nil && st.LayoutPolicy != "" && st.DefaultGroupLayoutPolicy != "" &&
+		st.LayoutPolicy != st.DefaultGroupLayoutPolicy {
+		return fmt.Errorf("spec.storage.layoutPolicy (%s) is the deprecated alias of spec.storage.defaultGroupLayoutPolicy (%s); they must not disagree", st.LayoutPolicy, st.DefaultGroupLayoutPolicy)
+	}
 	if st.Replicas > 0 && st.Metadata == nil {
 		return fmt.Errorf("spec.storage.metadata: required when spec.storage.replicas is greater than 0")
 	}

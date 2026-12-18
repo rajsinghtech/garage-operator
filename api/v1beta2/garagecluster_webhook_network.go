@@ -33,12 +33,6 @@ func validateSupportedPublicEndpoint(endpoint *PublicEndpointConfig, field strin
 	if endpoint == nil {
 		return nil
 	}
-	if endpoint.Type == "ExternalIP" || endpoint.ExternalIP != nil {
-		return fmt.Errorf("%s.externalIP is not supported; use LoadBalancer, NodePort, or set spec.network.rpcPublicAddr", field)
-	}
-	if endpoint.Type == "Headless" {
-		return fmt.Errorf("%s type Headless is not supported: managed pods do not have an externally resolvable per-node DNS address; use LoadBalancer, NodePort, or set spec.network.rpcPublicAddr", field)
-	}
 	switch endpoint.Type {
 	case string(corev1.ServiceTypeLoadBalancer):
 		if endpoint.NodePort != nil {
@@ -171,9 +165,6 @@ func validateConsulDiscoveryConfig(discovery *DiscoveryConfig) (admission.Warnin
 	if strings.TrimSpace(consul.ServiceName) == "" {
 		return warnings, fmt.Errorf("spec.discovery.consul.serviceName is required when Consul discovery is enabled")
 	}
-	if consul.CACert != "" {
-		return warnings, fmt.Errorf("spec.discovery.consul.caCert cannot embed a certificate: Garage expects ca_cert to be a file path; use caCertSecretRef")
-	}
 	if (consul.ClientCertSecretRef == nil) != (consul.ClientKeySecretRef == nil) {
 		return warnings, fmt.Errorf("spec.discovery.consul.clientCertSecretRef and clientKeySecretRef must be configured together")
 	}
@@ -300,9 +291,6 @@ func (r *GarageCluster) validateConnectToWithOptions(allowUnchangedLegacy bool) 
 	}
 	c := r.Spec.ConnectTo
 	if !allowUnchangedLegacy {
-		if c.ClusterRef != nil && c.ClusterRef.KubeConfigSecretRef != nil {
-			return fmt.Errorf("spec.connectTo.clusterRef.kubeConfigSecretRef is not supported; the operator can reference GarageClusters only through its configured Kubernetes client")
-		}
 		if c.ClusterRef != nil {
 			if err := garageconfig.ValidateNamespacedObjectReference(c.ClusterRef.Name, c.ClusterRef.Namespace, "spec.connectTo.clusterRef"); err != nil {
 				return err
@@ -432,9 +420,6 @@ func (r *GarageCluster) validateLayoutManagement() error {
 	if lm == nil {
 		return nil
 	}
-	if lm.MinNodesHealthy < 0 { //nolint:staticcheck
-		return fmt.Errorf("layoutManagement.minNodesHealthy: must be non-negative, got %d", lm.MinNodesHealthy) //nolint:staticcheck
-	}
 	// The CRD's enum and CEL rules enforce these at the API server; checking here
 	// as well keeps direct webhook callers and unit tests honest.
 	switch lm.SiteRole {
@@ -448,15 +433,6 @@ func (r *GarageCluster) validateLayoutManagement() error {
 		}
 	default:
 		return fmt.Errorf("layoutManagement.siteRole: unsupported value %q (must be %s or %s)", lm.SiteRole, LayoutSiteRoleWriter, LayoutSiteRoleFollower)
-	}
-	// Node-local pool cardinality is selected dynamically from Kubernetes
-	// Nodes, so static replica fields cannot provide a sound admission-time
-	// upper bound for mixed storage.
-	if lm.MinNodesHealthy > 0 && !r.HasNodeLocalPools() { //nolint:staticcheck
-		replicas := int(r.TotalReplicas())
-		if lm.MinNodesHealthy > replicas { //nolint:staticcheck
-			return fmt.Errorf("layoutManagement.minNodesHealthy (%d) cannot exceed total replicas (%d) — layout changes would never be applied", lm.MinNodesHealthy, replicas) //nolint:staticcheck
-		}
 	}
 	return nil
 }

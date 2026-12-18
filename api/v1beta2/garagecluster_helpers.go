@@ -23,17 +23,58 @@ func (g *GarageCluster) HasGatewayTier() bool {
 }
 
 // EffectiveStorageLayoutPolicy returns the layout policy governing the STORAGE
-// tier: spec.storage.layoutPolicy when set, otherwise the cluster-level
-// spec.layoutPolicy. This lets a cluster hand-manage storage GarageNodes
-// (Manual) while the gateway tier follows the cluster policy (e.g. stays Auto).
+// default StatefulSet/PVC group: spec.storage.defaultGroupLayoutPolicy when set,
+// otherwise the cluster-level spec.layoutPolicy. This lets a cluster hand-manage
+// storage GarageNodes (Manual) while node-local pools remain operator-managed
+// and while the gateway tier follows the cluster policy (e.g. stays Auto).
 func (g *GarageCluster) EffectiveStorageLayoutPolicy() string {
 	if g == nil {
 		return ""
 	}
+	if g.Spec.Storage != nil && g.Spec.Storage.DefaultGroupLayoutPolicy != "" {
+		return g.Spec.Storage.DefaultGroupLayoutPolicy
+	}
+	// Deprecated v0.9.x alias, kept so pre-v0.10.0 objects retain their policy.
 	if g.Spec.Storage != nil && g.Spec.Storage.LayoutPolicy != "" {
 		return g.Spec.Storage.LayoutPolicy
 	}
 	return g.Spec.LayoutPolicy
+}
+
+// InferredRole derives the ClusterRole implied by which of spec.storage,
+// spec.gateway, and spec.connectTo are set. Returns "" when the tier
+// combination is invalid (empty, gateway-only without connectTo, or both
+// storage and connectTo).
+func (g *GarageCluster) InferredRole() ClusterRole {
+	if g == nil {
+		return ""
+	}
+	hasStorage := g.Spec.Storage != nil
+	hasGateway := g.Spec.Gateway != nil
+	hasConnect := g.Spec.ConnectTo != nil
+	switch {
+	case hasStorage && !hasGateway && !hasConnect:
+		return ClusterRoleStorage
+	case hasStorage && hasGateway && !hasConnect:
+		return ClusterRoleUnified
+	case !hasStorage && hasGateway && hasConnect:
+		return ClusterRoleEdgeGateway
+	case !hasStorage && !hasGateway && hasConnect:
+		return ClusterRoleManagementHandle
+	default:
+		return ""
+	}
+}
+
+// EffectiveRole returns spec.role when explicitly set, otherwise InferredRole.
+func (g *GarageCluster) EffectiveRole() ClusterRole {
+	if g == nil {
+		return ""
+	}
+	if g.Spec.Role != "" {
+		return g.Spec.Role
+	}
+	return g.InferredRole()
 }
 
 // HasNodeLocalPools returns true when the storage tier declares at least one

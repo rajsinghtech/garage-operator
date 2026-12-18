@@ -56,30 +56,6 @@
             "clusterRef": {
               "description": "ClusterRef references a GarageCluster (operator-managed or a\nmanagement handle). The S3 endpoint and region are resolved from it.\nA cross-namespace reference requires a GarageReferenceGrant in the\ncluster's namespace that allows kind GarageReplication.",
               "properties": {
-                "kubeConfigSecretRef": {
-                  "description": "KubeConfigSecretRef is reserved for a future remote Kubernetes client integration.\nIt is currently rejected by admission because the operator does not use it.",
-                  "properties": {
-                    "key": {
-                      "description": "The key of the secret to select from.  Must be a valid secret key.",
-                      "type": "string"
-                    },
-                    "name": {
-                      "default": "",
-                      "description": "Name of the referent.\nThis field is effectively required, but due to backwards compatibility is\nallowed to be empty. Instances of this type with an empty value here are\nalmost certainly wrong.\nMore info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names",
-                      "type": "string"
-                    },
-                    "optional": {
-                      "description": "Specify whether the Secret or its key must be defined",
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "key"
-                  ],
-                  "type": "object",
-                  "x-kubernetes-map-type": "atomic",
-                  "additionalProperties": false
-                },
                 "name": {
                   "description": "Name of the GarageCluster resource.",
                   "maxLength": 253,
@@ -195,10 +171,6 @@
             {
               "message": "exactly one of clusterRef or endpoint must be set",
               "rule": "has(self.clusterRef) != has(self.endpoint)"
-            },
-            {
-              "message": "clusterRef.kubeConfigSecretRef is not supported",
-              "rule": "!has(self.clusterRef) || !has(self.clusterRef.kubeConfigSecretRef)"
             }
           ],
           "additionalProperties": false
@@ -1201,30 +1173,6 @@
             "clusterRef": {
               "description": "ClusterRef references a GarageCluster (operator-managed or a\nmanagement handle). The S3 endpoint and region are resolved from it.\nA cross-namespace reference requires a GarageReferenceGrant in the\ncluster's namespace that allows kind GarageReplication.",
               "properties": {
-                "kubeConfigSecretRef": {
-                  "description": "KubeConfigSecretRef is reserved for a future remote Kubernetes client integration.\nIt is currently rejected by admission because the operator does not use it.",
-                  "properties": {
-                    "key": {
-                      "description": "The key of the secret to select from.  Must be a valid secret key.",
-                      "type": "string"
-                    },
-                    "name": {
-                      "default": "",
-                      "description": "Name of the referent.\nThis field is effectively required, but due to backwards compatibility is\nallowed to be empty. Instances of this type with an empty value here are\nalmost certainly wrong.\nMore info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names",
-                      "type": "string"
-                    },
-                    "optional": {
-                      "description": "Specify whether the Secret or its key must be defined",
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "key"
-                  ],
-                  "type": "object",
-                  "x-kubernetes-map-type": "atomic",
-                  "additionalProperties": false
-                },
                 "name": {
                   "description": "Name of the GarageCluster resource.",
                   "maxLength": 253,
@@ -1340,10 +1288,6 @@
             {
               "message": "exactly one of clusterRef or endpoint must be set",
               "rule": "has(self.clusterRef) != has(self.endpoint)"
-            },
-            {
-              "message": "clusterRef.kubeConfigSecretRef is not supported",
-              "rule": "!has(self.clusterRef) || !has(self.clusterRef.kubeConfigSecretRef)"
             }
           ],
           "additionalProperties": false

@@ -17,8 +17,6 @@ limitations under the License.
 package v1beta1
 
 import (
-	"fmt"
-
 	"github.com/rajsinghtech/garage-operator/internal/garageconfig"
 )
 
@@ -27,9 +25,6 @@ import (
 // call this as well as admission so persisted objects cannot silently fall back
 // to the local client when webhooks are unavailable.
 func ValidateSupportedClusterReference(ref ClusterReference, field string) error {
-	if ref.KubeConfigSecretRef != nil {
-		return fmt.Errorf("%s.kubeConfigSecretRef is not supported; the operator can reference GarageClusters only through its configured Kubernetes client", field)
-	}
 	return nil
 }
 

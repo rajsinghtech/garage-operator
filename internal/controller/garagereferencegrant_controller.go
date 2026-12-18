@@ -45,7 +45,6 @@ type GarageReferenceGrantReconciler struct {
 // +kubebuilder:rbac:groups=garage.rajsingh.info,resources=garagereferencegrants/status,verbs=update;patch
 // +kubebuilder:rbac:groups=garage.rajsingh.info,resources=garagekeys,verbs=list;watch
 // +kubebuilder:rbac:groups=garage.rajsingh.info,resources=garagebuckets,verbs=list;watch
-// +kubebuilder:rbac:groups=garage.rajsingh.info,resources=garageadmintokens,verbs=list;watch
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch
 
 func (r *GarageReferenceGrantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -65,6 +64,7 @@ func (r *GarageReferenceGrantReconciler) Reconcile(ctx context.Context, req ctrl
 	patch := client.MergeFrom(grant.DeepCopy())
 	oldStatus := grant.Status.DeepCopy()
 	grant.Status.InUseBy = users
+	grant.Status.ObservedGeneration = grant.Generation
 
 	apimeta.SetStatusCondition(&grant.Status.Conditions, metav1.Condition{
 		Type:               "Ready",
@@ -212,22 +212,6 @@ func (r *GarageReferenceGrantReconciler) findUsers(ctx context.Context, grant *g
 		}
 	}
 
-	var tokens garagev1beta1.GarageAdminTokenList
-	if err := r.List(ctx, &tokens); err != nil {
-		return nil, err
-	}
-	for _, tok := range tokens.Items {
-		if crossNSRefsGrant(&tok.Spec.ClusterRef, tok.Namespace, grant) {
-			allowed, err := permits(kindGarageAdminToken, tok.Namespace, "GarageCluster", tok.Spec.ClusterRef.Name)
-			if err != nil {
-				return nil, err
-			}
-			if allowed {
-				users = append(users, garagev1beta1.ReferenceGrantUser{Kind: kindGarageAdminToken, Name: tok.Name, Namespace: tok.Namespace})
-			}
-		}
-	}
-
 	sort.Slice(users, func(i, j int) bool {
 		if users[i].Kind != users[j].Kind {
 			return users[i].Kind < users[j].Kind
@@ -325,8 +309,6 @@ func grantTargetNamespaces(obj client.Object) []string {
 		for _, permission := range o.Spec.KeyPermissions {
 			add(permission.KeyRef.Namespace)
 		}
-	case *garagev1beta1.GarageAdminToken:
-		add(o.Spec.ClusterRef.Namespace)
 	}
 	return out
 }
@@ -366,8 +348,6 @@ func (r *GarageReferenceGrantReconciler) SetupWithManager(mgr ctrl.Manager) erro
 		Watches(&garagev1beta1.GarageKey{}, handler.EnqueueRequestsFromMapFunc(mapToGrants),
 			builder.WithPredicates()).
 		Watches(&garagev1beta1.GarageBucket{}, handler.EnqueueRequestsFromMapFunc(mapToGrants),
-			builder.WithPredicates()).
-		Watches(&garagev1beta1.GarageAdminToken{}, handler.EnqueueRequestsFromMapFunc(mapToGrants),
 			builder.WithPredicates()).
 		Watches(&corev1.Namespace{}, handler.EnqueueRequestsFromMapFunc(mapNamespaceToSelectorGrants),
 			builder.WithPredicates()).

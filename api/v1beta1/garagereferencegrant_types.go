@@ -45,10 +45,8 @@ type GarageReferenceGrantSpec struct {
 // labels) and resource kind.
 type ReferenceGrantFrom struct {
 	// Kind is the resource kind allowed to make cross-namespace references.
-	// GarageAdminToken remains in the schema for compatibility, but the static
-	// credential path is namespace-local and does not accept cross-namespace grants.
 	// GarageReplication may reference a GarageCluster in another namespace.
-	// +kubebuilder:validation:Enum=GarageKey;GarageBucket;GarageAdminToken;GarageReplication
+	// +kubebuilder:validation:Enum=GarageKey;GarageBucket;GarageReplication
 	// +required
 	Kind string `json:"kind"`
 
@@ -114,6 +112,10 @@ type GarageReferenceGrantStatus struct {
 	// +optional
 	InUseBy []ReferenceGrantUser `json:"inUseBy,omitempty"`
 
+	// ObservedGeneration is the last generation observed by the controller.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
 	// Conditions represent the current state.
 	// +listType=map
 	// +listMapKey=type
@@ -143,8 +145,6 @@ type ReferenceGrantUser struct {
 
 // GarageReferenceGrant grants permission for resources in other namespaces to
 // reference GarageCluster, GarageBucket, or GarageKey resources in this namespace.
-// GarageAdminToken remains a listed source kind for schema/status compatibility,
-// but its static credential path is namespace-local and does not accept a grant.
 //
 // This resource must be created in the destination namespace (where the
 // referenced GarageCluster, GarageBucket, or GarageKey lives). Only admins of that namespace can

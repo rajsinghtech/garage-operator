@@ -97,7 +97,7 @@ func completedNodeDrainFixture(t *testing.T) (*garagev1beta1.GarageNode, *garage
 	cluster := &garagev1beta2.GarageCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: testGarageValue, Namespace: testGarageValue, UID: testClusterUID},
 		Spec: garagev1beta2.GarageClusterSpec{Storage: &garagev1beta2.StorageSpec{
-			LayoutPolicy: LayoutPolicyManual,
+			DefaultGroupLayoutPolicy: LayoutPolicyManual,
 		}},
 		Status: garagev1beta2.GarageClusterStatus{StorageDrain: v1beta2StorageDrainStatus(proof)},
 	}

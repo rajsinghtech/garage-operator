@@ -69,9 +69,6 @@ func TestValidateGarageReplicationSpec(t *testing.T) {
 		{name: "both clusterRef and endpoint", mutate: func(r *GarageReplication) {
 			r.Spec.Source.Endpoint = &ReplicationS3Endpoint{URL: "https://x.example.com"}
 		}, wantErr: "exactly one of clusterRef or endpoint"},
-		{name: "kubeConfigSecretRef", mutate: func(r *GarageReplication) {
-			r.Spec.Source.ClusterRef.KubeConfigSecretRef = &corev1.SecretKeySelector{}
-		}, wantErr: "kubeConfigSecretRef is not supported"},
 		{name: "self loop on the same clusterRef", mutate: func(r *GarageReplication) {
 			r.Spec.Destination.Endpoint = nil
 			r.Spec.Destination.ClusterRef = &ClusterReference{Name: testCluster}

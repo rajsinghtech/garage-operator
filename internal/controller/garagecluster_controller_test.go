@@ -658,7 +658,7 @@ var _ = Describe("GarageCluster Controller", func() {
 			cluster := &garagev1beta2.GarageCluster{
 				ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: testNamespace},
 				Spec: garagev1beta2.GarageClusterSpec{
-					Storage: &garagev1beta2.StorageSpec{LayoutPolicy: LayoutPolicyManual},
+					Storage: &garagev1beta2.StorageSpec{DefaultGroupLayoutPolicy: LayoutPolicyManual},
 				},
 			}
 			Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
@@ -693,7 +693,7 @@ var _ = Describe("GarageCluster Controller", func() {
 			cluster := &garagev1beta2.GarageCluster{
 				ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: testNamespace},
 				Spec: garagev1beta2.GarageClusterSpec{
-					Storage: &garagev1beta2.StorageSpec{LayoutPolicy: LayoutPolicyManual},
+					Storage: &garagev1beta2.StorageSpec{DefaultGroupLayoutPolicy: LayoutPolicyManual},
 				},
 			}
 			Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
@@ -775,7 +775,7 @@ var _ = Describe("GarageCluster Controller", func() {
 			cluster := &garagev1beta2.GarageCluster{
 				ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: testNamespace},
 				Spec: garagev1beta2.GarageClusterSpec{
-					Storage: &garagev1beta2.StorageSpec{LayoutPolicy: LayoutPolicyManual},
+					Storage: &garagev1beta2.StorageSpec{DefaultGroupLayoutPolicy: LayoutPolicyManual},
 				},
 			}
 			Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
@@ -839,10 +839,10 @@ var _ = Describe("GarageCluster Controller", func() {
 				Spec: garagev1beta2.GarageClusterSpec{
 					LayoutPolicy: LayoutPolicyAuto,
 					Storage: &garagev1beta2.StorageSpec{
-						Replicas:     1,
-						LayoutPolicy: LayoutPolicyManual,
-						Metadata:     &garagev1beta2.VolumeConfig{Size: ptrQuantity(resource.MustParse("1Gi"))},
-						Data:         &garagev1beta2.VolumeConfig{Size: ptrQuantity(resource.MustParse("10Gi"))},
+						Replicas:                 1,
+						DefaultGroupLayoutPolicy: LayoutPolicyManual,
+						Metadata:                 &garagev1beta2.VolumeConfig{Size: ptrQuantity(resource.MustParse("1Gi"))},
+						Data:                     &garagev1beta2.VolumeConfig{Size: ptrQuantity(resource.MustParse("10Gi"))},
 					},
 					Gateway:     &garagev1beta2.GatewaySpec{Replicas: 2},
 					Replication: &garagev1beta2.ReplicationConfig{Factor: 1},

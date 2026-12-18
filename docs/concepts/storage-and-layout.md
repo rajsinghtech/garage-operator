@@ -78,7 +78,7 @@ The zone is only known once the Pod is scheduled, so the operator re-reads it on
 
 If a Pod moves to a Node in another zone, the layout follows, and Garage keeps the resulting data movement small. Pods tied to a machine by their PVC don't move.
 
-- `zoneFrom` applies to generated default-group `GarageNode`s and to `nodeLocalPools`, even when `storage.layoutPolicy: Manual` turns off only the default group. For user-owned Manual `GarageNode`s, set `zoneFrom` on each one.
+- `zoneFrom` applies to generated default-group `GarageNode`s and to `nodeLocalPools`, even when `storage.defaultGroupLayoutPolicy: Manual` turns off only the default group. For user-owned Manual `GarageNode`s, set `zoneFrom` on each one.
 - It never applies to gateway nodes. Garage counts gateway zones toward the `Maximum` target but can only meet it with storage nodes, so a gateway in its own zone can make every layout apply fail.
 - `zoneRedundancyMode: AtLeast(n)` needs the label to resolve to at least *n* distinct values across scheduled storage Pods. Otherwise Garage rejects the layout apply. The webhook warns about this.
 - It needs the cluster-scoped install (the default). A namespace-scoped install can't read Nodes, so affected clusters and nodes report `Failed`.

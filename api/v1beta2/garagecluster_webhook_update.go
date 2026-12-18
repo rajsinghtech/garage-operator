@@ -69,6 +69,25 @@ func effectiveRPCIdentitySource(cluster *GarageCluster) string {
 	return "secret:" + cluster.Namespace + "/" + cluster.Name + "-rpc-secret:rpc-secret"
 }
 
+// clustersEqualIgnoringRoleAndDefaults compares two GarageCluster specs the way
+// update-time equality checks need. The mutating webhook defaults newObj before
+// validation, while oldObj is the stored object: a pre-v0.10.0 object has no
+// spec.role, and an object stored before another webhook default existed lacks
+// that default too (for example spec.layoutPolicy or spec.webApi). Both sides
+// are defaulted on copies and spec.role is ignored, so only real spec changes
+// make them differ. Role transitions are validated separately by
+// validateGarageClusterRoleUpdate, which must keep seeing the stored (possibly
+// empty) old role.
+func clustersEqualIgnoringRoleAndDefaults(oldCluster, newCluster *GarageCluster) bool {
+	oldCopy := oldCluster.DeepCopy()
+	newCopy := newCluster.DeepCopy()
+	_ = (&GarageClusterDefaulter{}).Default(context.Background(), oldCopy)
+	_ = (&GarageClusterDefaulter{}).Default(context.Background(), newCopy)
+	oldCopy.Spec.Role = ""
+	newCopy.Spec.Role = ""
+	return equality.Semantic.DeepEqual(oldCopy.Spec, newCopy.Spec)
+}
+
 // legacyRPCSecretMigrationSourceChangeAllowed permits only the staging half of
 // a released GARAGE_RPC_SECRET migration. The old override remains
 // byte-for-byte present, so changing the typed source cannot affect a running
@@ -84,7 +103,7 @@ func legacyRPCSecretMigrationSourceChangeAllowed(oldCluster, newCluster *GarageC
 	}
 	oldCopy := oldCluster.DeepCopy()
 	oldCopy.Spec.Network.RPCSecretRef = newCluster.Spec.Network.RPCSecretRef.DeepCopy()
-	return equality.Semantic.DeepEqual(oldCopy.Spec, newCluster.Spec)
+	return clustersEqualIgnoringRoleAndDefaults(oldCopy, newCluster)
 }
 
 // LegacyRPCSecretMigrationSourceChangeAllowed reports whether oldCluster ->
@@ -130,7 +149,28 @@ func garageClusterHasOnlyRetainedLegacyRPCSecretEnvironment(cluster *GarageClust
 	return seenRPCSecret
 }
 
+// validateGarageClusterRoleUpdate mirrors the spec.role CEL transition rule: a
+// legacy object without a role may get one, an unchanged role is fine, and
+// Storage <-> Unified may switch (adding or removing spec.gateway). EdgeGateway
+// and ManagementHandle cannot change, and a set role cannot be cleared.
+func validateGarageClusterRoleUpdate(oldRole, newRole ClusterRole) error {
+	if oldRole == "" || newRole == oldRole {
+		return nil
+	}
+	if (oldRole == ClusterRoleStorage && newRole == ClusterRoleUnified) ||
+		(oldRole == ClusterRoleUnified && newRole == ClusterRoleStorage) {
+		return nil
+	}
+	if newRole == "" {
+		return fmt.Errorf("spec.role cannot be cleared once set (%s)", oldRole)
+	}
+	return fmt.Errorf("spec.role may only change between Storage and Unified (%s -> %s is not supported; EdgeGateway and ManagementHandle are immutable)", oldRole, newRole)
+}
+
 func validateGarageLayoutOwnershipUpdate(oldCluster, newCluster *GarageCluster) error {
+	if err := validateGarageClusterRoleUpdate(oldCluster.Spec.Role, newCluster.Spec.Role); err != nil {
+		return err
+	}
 	oldMode, oldTarget := garageLayoutOwnershipIdentity(oldCluster)
 	newMode, newTarget := garageLayoutOwnershipIdentity(newCluster)
 	if oldMode != newMode {
@@ -341,7 +381,11 @@ func storageRolloutRecoverySafeSpecChange(oldCluster, newCluster *GarageCluster)
 	newSpec := newCluster.DeepCopy().Spec
 	normalizeStorageRolloutRecoveryFields(&oldSpec)
 	normalizeStorageRolloutRecoveryFields(&newSpec)
-	return equality.Semantic.DeepEqual(oldSpec, newSpec)
+	oldCompare := oldCluster.DeepCopy()
+	newCompare := newCluster.DeepCopy()
+	oldCompare.Spec = oldSpec
+	newCompare.Spec = newSpec
+	return clustersEqualIgnoringRoleAndDefaults(oldCompare, newCompare)
 }
 
 func normalizeStorageRolloutRecoveryFields(spec *GarageClusterSpec) {
@@ -533,7 +577,11 @@ func garageClusterStorageRemovalIsTopologyOnly(oldCluster, newCluster *GarageClu
 	newSpec.Storage.Replicas = 0
 	oldSpec.Storage.NodeLocalPools = nil
 	newSpec.Storage.NodeLocalPools = nil
-	return equality.Semantic.DeepEqual(oldSpec, newSpec)
+	oldCompare := oldCluster.DeepCopy()
+	newCompare := newCluster.DeepCopy()
+	oldCompare.Spec = oldSpec
+	newCompare.Spec = newSpec
+	return clustersEqualIgnoringRoleAndDefaults(oldCompare, newCompare)
 }
 
 func garageClusterDrainReadiness(cluster *GarageCluster) error {
@@ -674,7 +722,7 @@ func validateManagedGarageClusterNameUpdate(oldCluster, newCluster *GarageCluste
 	if newCluster != nil && !newCluster.DeletionTimestamp.IsZero() {
 		return true, nil
 	}
-	if oldCluster != nil && newCluster != nil && equality.Semantic.DeepEqual(oldCluster.Spec, newCluster.Spec) {
+	if oldCluster != nil && newCluster != nil && clustersEqualIgnoringRoleAndDefaults(oldCluster, newCluster) {
 		return true, nil
 	}
 	if garageClusterNameUpdateOnlyRetiresManagedActors(oldCluster, newCluster) {
@@ -698,6 +746,8 @@ func garageClusterNameUpdateOnlyRetiresManagedActors(oldCluster, newCluster *Gar
 			oldCopy.Spec.Storage.Replicas = newCopy.Spec.Storage.Replicas
 			if oldCluster.EffectiveStorageLayoutPolicy() != layoutPolicyManual &&
 				newCluster.EffectiveStorageLayoutPolicy() == layoutPolicyManual {
+				oldCopy.Spec.Storage.DefaultGroupLayoutPolicy = newCopy.Spec.Storage.DefaultGroupLayoutPolicy
+				// The deprecated storage.layoutPolicy alias selects the same policy.
 				oldCopy.Spec.Storage.LayoutPolicy = newCopy.Spec.Storage.LayoutPolicy
 			}
 		}
@@ -713,7 +763,7 @@ func garageClusterNameUpdateOnlyRetiresManagedActors(oldCluster, newCluster *Gar
 	if oldCopy.Spec.LayoutPolicy != layoutPolicyManual && newCopy.Spec.LayoutPolicy == layoutPolicyManual {
 		oldCopy.Spec.LayoutPolicy = newCopy.Spec.LayoutPolicy
 	}
-	return equality.Semantic.DeepEqual(oldCopy.Spec, newCopy.Spec)
+	return clustersEqualIgnoringRoleAndDefaults(oldCopy, newCopy)
 }
 
 func neutralizeLegacyGarageClusterReplicaBoundsForValidation(

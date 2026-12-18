@@ -23,7 +23,6 @@ spec:
 | CRD | Schema URL |
 |-----|------------|
 | GarageCluster v1beta2 | `https://raw.githubusercontent.com/rajsinghtech/garage-operator/main/schemas/garagecluster_v1beta2.json` |
-| GarageCluster v1beta1 (deprecated) | `https://raw.githubusercontent.com/rajsinghtech/garage-operator/main/schemas/garagecluster_v1beta1.json` |
 | GarageBucket | `https://raw.githubusercontent.com/rajsinghtech/garage-operator/main/schemas/garagebucket_v1beta1.json` |
 | GarageKey | `https://raw.githubusercontent.com/rajsinghtech/garage-operator/main/schemas/garagekey_v1beta1.json` |
 | GarageNode | `https://raw.githubusercontent.com/rajsinghtech/garage-operator/main/schemas/garagenode_v1beta1.json` |

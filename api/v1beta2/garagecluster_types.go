@@ -34,6 +34,21 @@ const (
 	DeletionPolicyDrain   DeletionPolicy = "Drain"
 )
 
+// ClusterRole explicitly identifies the topology role of a GarageCluster.
+// +kubebuilder:validation:Enum=Storage;Unified;EdgeGateway;ManagementHandle
+type ClusterRole string
+
+const (
+	// ClusterRoleStorage is a storage-only cluster (spec.storage set; no gateway or connectTo).
+	ClusterRoleStorage ClusterRole = "Storage"
+	// ClusterRoleUnified is a unified storage + gateway cluster (spec.storage and spec.gateway set; no connectTo).
+	ClusterRoleUnified ClusterRole = "Unified"
+	// ClusterRoleEdgeGateway is an edge gateway cluster (spec.gateway and spec.connectTo set; no storage).
+	ClusterRoleEdgeGateway ClusterRole = "EdgeGateway"
+	// ClusterRoleManagementHandle is a workload-less Admin API handle (spec.connectTo only).
+	ClusterRoleManagementHandle ClusterRole = "ManagementHandle"
+)
+
 // GarageClusterSpec defines the desired state of a GarageCluster.
 //
 // A cluster has two optional tiers:
@@ -66,8 +81,24 @@ const (
 // +kubebuilder:validation:XValidation:rule="has(self.storage) == has(oldSelf.storage)",message="spec.storage presence (layout ownership vs connectTo/edge mode) is immutable after creation"
 // +kubebuilder:validation:XValidation:rule="has(self.storage) || (has(self.gateway) == has(oldSelf.gateway))",message="edge-gateway versus management-handle mode is immutable after creation"
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.layoutPolicy) || oldSelf.layoutPolicy != 'Manual' || (has(self.layoutPolicy) && self.layoutPolicy == 'Manual')",message="layoutPolicy transition from Manual to Auto is not supported (one-way only)"
-// +kubebuilder:validation:XValidation:rule="!(has(oldSelf.storage) && ((has(oldSelf.storage.layoutPolicy) ? oldSelf.storage.layoutPolicy : (has(oldSelf.layoutPolicy) ? oldSelf.layoutPolicy : 'Auto')) == 'Manual')) || (has(self.storage) && ((has(self.storage.layoutPolicy) ? self.storage.layoutPolicy : (has(self.layoutPolicy) ? self.layoutPolicy : 'Auto')) == 'Manual'))",message="spec.storage.layoutPolicy transition from Manual to Auto is not supported (one-way only)"
+// +kubebuilder:validation:XValidation:rule="!(has(oldSelf.storage) && ((has(oldSelf.storage.defaultGroupLayoutPolicy) ? oldSelf.storage.defaultGroupLayoutPolicy : (has(oldSelf.storage.layoutPolicy) ? oldSelf.storage.layoutPolicy : (has(oldSelf.layoutPolicy) ? oldSelf.layoutPolicy : 'Auto'))) == 'Manual')) || (has(self.storage) && ((has(self.storage.defaultGroupLayoutPolicy) ? self.storage.defaultGroupLayoutPolicy : (has(self.storage.layoutPolicy) ? self.storage.layoutPolicy : (has(self.layoutPolicy) ? self.layoutPolicy : 'Auto'))) == 'Manual'))",message="spec.storage.defaultGroupLayoutPolicy transition from Manual to Auto is not supported (one-way only)"
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.role) || size(oldSelf.role) == 0 || (has(self.role) && (self.role == oldSelf.role || (oldSelf.role == 'Storage' && self.role == 'Unified') || (oldSelf.role == 'Unified' && self.role == 'Storage')))",message="spec.role may only change between Storage and Unified (adding or removing spec.gateway); EdgeGateway and ManagementHandle are immutable, and spec.role cannot be cleared once set"
+// +kubebuilder:validation:XValidation:rule="!has(self.role) || self.role != 'Storage' || (has(self.storage) && !has(self.gateway) && !has(self.connectTo))",message="spec.role Storage requires spec.storage without spec.gateway or spec.connectTo"
+// +kubebuilder:validation:XValidation:rule="!has(self.role) || self.role != 'Unified' || (has(self.storage) && has(self.gateway) && !has(self.connectTo))",message="spec.role Unified requires spec.storage and spec.gateway without spec.connectTo"
+// +kubebuilder:validation:XValidation:rule="!has(self.role) || self.role != 'EdgeGateway' || (!has(self.storage) && has(self.gateway) && has(self.connectTo))",message="spec.role EdgeGateway requires spec.gateway and spec.connectTo without spec.storage"
+// +kubebuilder:validation:XValidation:rule="!has(self.role) || self.role != 'ManagementHandle' || (!has(self.storage) && !has(self.gateway) && has(self.connectTo))",message="spec.role ManagementHandle requires spec.connectTo without spec.storage or spec.gateway"
 type GarageClusterSpec struct {
+	// Role explicitly declares the cluster topology shape (Storage, Unified,
+	// EdgeGateway, or ManagementHandle). When omitted on create, the mutating
+	// webhook defaults it from which of spec.storage, spec.gateway, and
+	// spec.connectTo are set. Once set it may only change between Storage and
+	// Unified, which is how a storage cluster adds or removes spec.gateway.
+	// EdgeGateway and ManagementHandle are immutable, and spec.role cannot be
+	// cleared once set.
+	// +kubebuilder:validation:Enum=Storage;Unified;EdgeGateway;ManagementHandle
+	// +optional
+	Role ClusterRole `json:"role,omitempty"`
+
 	// Image specifies the Garage container image to use.
 	// Takes precedence over imageRepository if both are set.
 	// +optional
@@ -327,11 +358,24 @@ type StorageSpec struct {
 	// +optional
 	PodDisruptionBudget *PodDisruptionBudgetConfig `json:"podDisruptionBudget,omitempty"`
 
-	// LayoutPolicy overrides the cluster-level spec.layoutPolicy for the STORAGE
-	// default StatefulSet/PVC group only. This lets a cluster hand-manage SMB/PVC
-	// GarageNodes (Manual) while node-local pools remain operator-managed and
-	// while the gateway tier follows the cluster policy. Defaults to
-	// spec.layoutPolicy when empty. Auto->Manual is one-way for the default group.
+	// DefaultGroupLayoutPolicy overrides the cluster-level spec.layoutPolicy for
+	// the STORAGE default StatefulSet/PVC group only. This lets a cluster
+	// hand-manage SMB/PVC GarageNodes (Manual) while node-local pools remain
+	// operator-managed and while the gateway tier follows the cluster policy.
+	// Defaults to spec.layoutPolicy when empty. Auto->Manual is one-way for the
+	// default group.
+	// +kubebuilder:validation:Enum=Auto;Manual
+	// +optional
+	DefaultGroupLayoutPolicy string `json:"defaultGroupLayoutPolicy,omitempty"`
+
+	// LayoutPolicy is the deprecated v0.9.x name of DefaultGroupLayoutPolicy.
+	// It is retained, deprecated, so that objects and manifests written before
+	// v0.10.0 keep their storage default-group policy across the upgrade
+	// instead of being pruned by the CRD schema. It is honored only when
+	// DefaultGroupLayoutPolicy is empty; setting both to different values is
+	// rejected. Use DefaultGroupLayoutPolicy for new manifests.
+	//
+	// Deprecated: use spec.storage.defaultGroupLayoutPolicy.
 	// +kubebuilder:validation:Enum=Auto;Manual
 	// +optional
 	LayoutPolicy string `json:"layoutPolicy,omitempty"`
@@ -349,7 +393,7 @@ type StorageSpec struct {
 	//
 	// Multiple entries produce multiple DaemonSets; one entry is the normal
 	// single-DaemonSet deployment. Entries remain operator-managed even when
-	// storage.layoutPolicy is Manual and are independent of the optional default
+	// storage.defaultGroupLayoutPolicy is Manual and are independent of the optional default
 	// StatefulSet/PVC group. Across all entries, at most 255 Kubernetes Nodes may
 	// be selected. Garage's global layout accepts at most 256 positive-capacity
 	// roles across node-local, PVC, SMB, manual, external, and federated members;
@@ -493,10 +537,15 @@ type NodeLocalPoolPodTemplate struct {
 
 	// Affinity for pod scheduling. Required node affinity is rejected because
 	// it would create a second, hidden membership selector.
+	// +kubebuilder:validation:Schemaless
+	// +kubebuilder:pruning:PreserveUnknownFields
+	// +kubebuilder:validation:Type=object
 	// +optional
 	Affinity *corev1.Affinity `json:"affinity,omitempty"`
 
 	// TopologySpreadConstraints for pod scheduling.
+	// +kubebuilder:validation:Schemaless
+	// +kubebuilder:pruning:PreserveUnknownFields
 	// +optional
 	TopologySpreadConstraints []corev1.TopologySpreadConstraint `json:"topologySpreadConstraints,omitempty"`
 
@@ -513,10 +562,16 @@ type NodeLocalPoolPodTemplate struct {
 	PriorityClassName string `json:"priorityClassName,omitempty"`
 
 	// SecurityContext for the pod.
+	// +kubebuilder:validation:Schemaless
+	// +kubebuilder:pruning:PreserveUnknownFields
+	// +kubebuilder:validation:Type=object
 	// +optional
 	SecurityContext *corev1.PodSecurityContext `json:"securityContext,omitempty"`
 
 	// ContainerSecurityContext for the Garage container.
+	// +kubebuilder:validation:Schemaless
+	// +kubebuilder:pruning:PreserveUnknownFields
+	// +kubebuilder:validation:Type=object
 	// +optional
 	ContainerSecurityContext *corev1.SecurityContext `json:"containerSecurityContext,omitempty"`
 
@@ -719,10 +774,15 @@ type PodTemplate struct {
 	Tolerations []corev1.Toleration `json:"tolerations,omitempty"`
 
 	// Affinity for pod scheduling.
+	// +kubebuilder:validation:Schemaless
+	// +kubebuilder:pruning:PreserveUnknownFields
+	// +kubebuilder:validation:Type=object
 	// +optional
 	Affinity *corev1.Affinity `json:"affinity,omitempty"`
 
 	// TopologySpreadConstraints for pod scheduling.
+	// +kubebuilder:validation:Schemaless
+	// +kubebuilder:pruning:PreserveUnknownFields
 	// +optional
 	TopologySpreadConstraints []corev1.TopologySpreadConstraint `json:"topologySpreadConstraints,omitempty"`
 
@@ -739,10 +799,16 @@ type PodTemplate struct {
 	PriorityClassName string `json:"priorityClassName,omitempty"`
 
 	// SecurityContext for the pod.
+	// +kubebuilder:validation:Schemaless
+	// +kubebuilder:pruning:PreserveUnknownFields
+	// +kubebuilder:validation:Type=object
 	// +optional
 	SecurityContext *corev1.PodSecurityContext `json:"securityContext,omitempty"`
 
 	// ContainerSecurityContext for the Garage container.
+	// +kubebuilder:validation:Schemaless
+	// +kubebuilder:pruning:PreserveUnknownFields
+	// +kubebuilder:validation:Type=object
 	// +optional
 	ContainerSecurityContext *corev1.SecurityContext `json:"containerSecurityContext,omitempty"`
 
@@ -1542,10 +1608,6 @@ type ConsulDiscoveryConfig struct {
 	// +optional
 	ServiceName string `json:"serviceName,omitempty"`
 
-	// CACert is the CA certificate for TLS connection.
-	// +optional
-	CACert string `json:"caCert,omitempty"`
-
 	// CACertSecretRef references a secret containing the CA certificate.
 	// +optional
 	CACertSecretRef *corev1.SecretKeySelector `json:"caCertSecretRef,omitempty"`
@@ -1589,31 +1651,6 @@ type SecurityConfig struct {
 	// AllowPunycode allows punycode in bucket names.
 	// +optional
 	AllowPunycode bool `json:"allowPunycode"`
-
-	// TLS configures TLS settings.
-	// +optional
-	TLS *TLSConfig `json:"tls,omitempty"`
-}
-
-// TLSConfig is retained for API compatibility but is rejected by admission.
-// Garage removed its rpc_tls configuration; use a transparent network tunnel
-// or service mesh when transport encryption beyond Garage RPC is required.
-type TLSConfig struct {
-	// Enabled enables TLS for inter-node RPC communication.
-	// +optional
-	Enabled bool `json:"enabled"`
-
-	// CertSecretRef references a secret containing the TLS certificate for RPC.
-	// +optional
-	CertSecretRef *corev1.SecretKeySelector `json:"certSecretRef,omitempty"`
-
-	// KeySecretRef references a secret containing the TLS private key for RPC.
-	// +optional
-	KeySecretRef *corev1.SecretKeySelector `json:"keySecretRef,omitempty"`
-
-	// CASecretRef references a secret containing the CA certificate.
-	// +optional
-	CASecretRef *corev1.SecretKeySelector `json:"caSecretRef,omitempty"`
 }
 
 // LoggingConfig configures logging behavior for Garage nodes.
@@ -1634,7 +1671,7 @@ type LoggingConfig struct {
 // PublicEndpointConfig defines how this cluster's nodes are exposed to remote clusters.
 type PublicEndpointConfig struct {
 	// Type specifies how nodes are exposed to remote clusters for RPC.
-	// +kubebuilder:validation:Enum=LoadBalancer;NodePort;ExternalIP;Headless
+	// +kubebuilder:validation:Enum=LoadBalancer;NodePort
 	// +required
 	Type string `json:"type"`
 
@@ -1645,12 +1682,6 @@ type PublicEndpointConfig struct {
 	// NodePort configuration.
 	// +optional
 	NodePort *NodePortEndpointConfig `json:"nodePort,omitempty"`
-
-	// ExternalIP is retained for API compatibility but is not supported.
-	// Setting it is rejected because the operator does not consume the explicit
-	// address mapping or template.
-	// +optional
-	ExternalIP *ExternalIPEndpointConfig `json:"externalIP,omitempty"`
 }
 
 // LoadBalancerEndpointConfig for LoadBalancer exposure.
@@ -1675,17 +1706,6 @@ type NodePortEndpointConfig struct {
 	// +kubebuilder:validation:Maximum=32767
 	// +optional
 	BasePort int32 `json:"basePort,omitempty"`
-}
-
-// ExternalIPEndpointConfig is retained for API compatibility but is unsupported.
-type ExternalIPEndpointConfig struct {
-	// Addresses is retained for API compatibility but is unsupported.
-	// +optional
-	Addresses map[string]string `json:"addresses,omitempty"`
-
-	// AddressTemplate is retained for API compatibility but is unsupported.
-	// +optional
-	AddressTemplate string `json:"addressTemplate,omitempty"`
 }
 
 // RemoteClusterConfig defines a Garage cluster in another Kubernetes cluster.
@@ -1797,14 +1817,6 @@ type LayoutManagementConfig struct {
 	// AutoApply automatically applies staged layout changes.
 	// +optional
 	AutoApply bool `json:"autoApply"`
-
-	// MinNodesHealthy is the minimum healthy nodes required before applying layout changes.
-	//
-	// Deprecated: MinNodesHealthy is currently a no-op and is ignored by the
-	// controller; it will be removed in the next API version.
-	// +kubebuilder:validation:Minimum=0
-	// +optional
-	MinNodesHealthy int `json:"minNodesHealthy,omitempty"`
 
 	// Drain configures the fail-closed boundary for positive-capacity removal
 	// across the canonical Garage layout. It is deliberately independent of a

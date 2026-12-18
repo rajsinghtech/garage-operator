@@ -122,32 +122,6 @@ spec:
                       A cross-namespace reference requires a GarageReferenceGrant in the
                       cluster's namespace that allows kind GarageReplication.
                     properties:
-                      kubeConfigSecretRef:
-                        description: |-
-                          KubeConfigSecretRef is reserved for a future remote Kubernetes client integration.
-                          It is currently rejected by admission because the operator does not use it.
-                        properties:
-                          key:
-                            description: The key of the secret to select from.  Must
-                              be a valid secret key.
-                            type: string
-                          name:
-                            default: ""
-                            description: |-
-                              Name of the referent.
-                              This field is effectively required, but due to backwards compatibility is
-                              allowed to be empty. Instances of this type with an empty value here are
-                              almost certainly wrong.
-                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-                            type: string
-                          optional:
-                            description: Specify whether the Secret or its key must
-                              be defined
-                            type: boolean
-                        required:
-                        - key
-                        type: object
-                        x-kubernetes-map-type: atomic
                       name:
                         description: Name of the GarageCluster resource.
                         maxLength: 253
@@ -257,8 +231,6 @@ spec:
                 x-kubernetes-validations:
                 - message: exactly one of clusterRef or endpoint must be set
                   rule: has(self.clusterRef) != has(self.endpoint)
-                - message: clusterRef.kubeConfigSecretRef is not supported
-                  rule: '!has(self.clusterRef) || !has(self.clusterRef.kubeConfigSecretRef)'
               failedJobsHistoryLimit:
                 default: 3
                 description: FailedJobsHistoryLimit is the number of finished failed
@@ -1400,32 +1372,6 @@ spec:
                       A cross-namespace reference requires a GarageReferenceGrant in the
                       cluster's namespace that allows kind GarageReplication.
                     properties:
-                      kubeConfigSecretRef:
-                        description: |-
-                          KubeConfigSecretRef is reserved for a future remote Kubernetes client integration.
-                          It is currently rejected by admission because the operator does not use it.
-                        properties:
-                          key:
-                            description: The key of the secret to select from.  Must
-                              be a valid secret key.
-                            type: string
-                          name:
-                            default: ""
-                            description: |-
-                              Name of the referent.
-                              This field is effectively required, but due to backwards compatibility is
-                              allowed to be empty. Instances of this type with an empty value here are
-                              almost certainly wrong.
-                              More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
-                            type: string
-                          optional:
-                            description: Specify whether the Secret or its key must
-                              be defined
-                            type: boolean
-                        required:
-                        - key
-                        type: object
-                        x-kubernetes-map-type: atomic
                       name:
                         description: Name of the GarageCluster resource.
                         maxLength: 253
@@ -1535,8 +1481,6 @@ spec:
                 x-kubernetes-validations:
                 - message: exactly one of clusterRef or endpoint must be set
                   rule: has(self.clusterRef) != has(self.endpoint)
-                - message: clusterRef.kubeConfigSecretRef is not supported
-                  rule: '!has(self.clusterRef) || !has(self.clusterRef.kubeConfigSecretRef)'
               successfulJobsHistoryLimit:
                 default: 1
                 description: |-

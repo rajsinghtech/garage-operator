@@ -167,7 +167,7 @@ func TestGarageClusterValidator_AcceptsDefaultPoolPublicEndpointWithNodeLocalPoo
 func TestGarageClusterValidator_DefaultPoolVolumesAreConditional(t *testing.T) {
 	poolOnly := validDaemonSetCluster()
 	poolOnly.Spec.LayoutPolicy = layoutPolicyAuto
-	poolOnly.Spec.Storage.LayoutPolicy = ""
+	poolOnly.Spec.Storage.DefaultGroupLayoutPolicy = ""
 	poolOnly.Spec.Storage.Replicas = 0
 	poolOnly.Spec.Storage.Metadata = nil
 	poolOnly.Spec.Storage.Data = nil

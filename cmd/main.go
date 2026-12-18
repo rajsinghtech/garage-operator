@@ -453,15 +453,6 @@ func main() {
 			setupLog.Error(err, "unable to create webhook", "webhook", "GarageCluster")
 			os.Exit(1)
 		}
-		// v1beta1 GarageCluster keeps its own admission webhook (defaulter +
-		// validator on the legacy shape) so existing manifests are validated
-		// against the old schema. Reads are converted to v1beta2 by the
-		// conversion webhook before they reach the controller cache.
-		//nolint:staticcheck // SA1019: v1beta1 is intentionally retained for backward compat
-		if err := (&garagev1beta1.GarageCluster{}).SetupWebhookWithManager(mgr); err != nil {
-			setupLog.Error(err, "unable to create webhook", "webhook", "GarageCluster-v1beta1")
-			os.Exit(1)
-		}
 		if err := (&garagev1beta1.GarageBucket{}).SetupWebhookWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create webhook", "webhook", "GarageBucket")
 			os.Exit(1)

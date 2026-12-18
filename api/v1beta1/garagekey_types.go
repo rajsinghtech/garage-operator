@@ -25,7 +25,7 @@ import (
 
 // GarageKeySpec defines the desired state of GarageKey
 // +kubebuilder:validation:XValidation:rule="self.clusterRef.name == oldSelf.clusterRef.name",message="clusterRef.name is immutable after creation"
-// +kubebuilder:validation:XValidation:rule="!has(self.clusterRef.__namespace__) || !has(oldSelf.clusterRef.__namespace__) || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__",message="clusterRef.namespace is immutable after creation"
+// +kubebuilder:validation:XValidation:rule="has(self.clusterRef.__namespace__) == has(oldSelf.clusterRef.__namespace__) && (!has(self.clusterRef.__namespace__) || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__)",message="clusterRef.namespace is immutable after creation"
 // +kubebuilder:validation:XValidation:rule="has(self.importKey) == has(oldSelf.importKey) && (!has(self.importKey) || self.importKey == oldSelf.importKey)",message="importKey is immutable after creation"
 // +kubebuilder:validation:XValidation:rule="!(has(self.expiresAt) && has(self.neverExpires) && self.neverExpires)",message="expiresAt and neverExpires are mutually exclusive"
 type GarageKeySpec struct {
@@ -409,13 +409,6 @@ type GarageKeyStatus struct {
 	// +optional
 	ManagedBucketGrants []string `json:"managedBucketGrants,omitempty"`
 
-	// EffectivePermissions is retained for API compatibility but is not currently
-	// populated. Status.Buckets reports Garage's authoritative effective bucket access.
-	//
-	// Deprecated: never populated by the operator. It will be removed in the next API version.
-	// +optional
-	EffectivePermissions []EffectivePermission `json:"effectivePermissions,omitempty"`
-
 	// ObservedGeneration is the last observed generation
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
@@ -427,43 +420,13 @@ type GarageKeyStatus struct {
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
-// EffectivePermission shows the resolved permission for a bucket
-type EffectivePermission struct {
-	// BucketID is the bucket ID
-	// +optional
-	BucketID string `json:"bucketId,omitempty"`
-
-	// BucketAlias is the bucket's global alias (if set)
-	// +optional
-	BucketAlias string `json:"bucketAlias,omitempty"`
-
-	// +kubebuilder:default=false
-	// Read permission
-	// +optional
-	Read bool `json:"read"`
-
-	// +kubebuilder:default=false
-	// Write permission
-	// +optional
-	Write bool `json:"write"`
-
-	// +kubebuilder:default=false
-	// Owner permission
-	// +optional
-	Owner bool `json:"owner"`
-
-	// Source indicates where this permission was defined ("bucket", "key", or "both")
-	// +optional
-	Source string `json:"source,omitempty"`
-}
-
 // KeyBucketAccess shows bucket access for this key
 type KeyBucketAccess struct {
 	// BucketID is the bucket ID
 	// +optional
 	BucketID string `json:"bucketId,omitempty"`
 
-	// GlobalAlias is the bucket's global alias
+	// GlobalAlias is the bucket's global alias (if set)
 	// +optional
 	GlobalAlias string `json:"globalAlias,omitempty"`
 

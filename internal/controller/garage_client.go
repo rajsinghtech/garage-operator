@@ -334,9 +334,6 @@ func getLocalConnectToClusterWithPolicy(
 		return nil, fmt.Errorf("GarageCluster connectTo.clusterRef is required")
 	}
 	ref := cluster.Spec.ConnectTo.ClusterRef
-	if ref.KubeConfigSecretRef != nil {
-		return nil, fmt.Errorf("spec.connectTo.clusterRef.kubeConfigSecretRef is not supported; the operator can reference GarageClusters only through its configured Kubernetes client")
-	}
 	if err := garageconfig.ValidateNamespacedObjectReference(ref.Name, ref.Namespace, "spec.connectTo.clusterRef"); err != nil {
 		return nil, err
 	}

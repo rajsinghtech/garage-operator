@@ -11,7 +11,6 @@ metadata:
 spec:
   clusterRef:
     name: garage
-  neverExpires: true
   secretTemplate:
     name: garage-admin-bootstrap
     tokenKey: admin-token

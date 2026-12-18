@@ -27,8 +27,7 @@ import (
 )
 
 // stripKubectlWarnings drops any line beginning with "Warning:" (kubectl emits
-// deprecation warnings on stderr, but utils.Run combines stderr+stdout). Used
-// when reading via the deprecated v1beta1 endpoint.
+// deprecation warnings on stderr, but utils.Run combines stderr+stdout).
 func stripKubectlWarnings(s string) string {
 	var keep []string
 	for _, line := range strings.Split(s, "\n") {
@@ -40,20 +39,13 @@ func stripKubectlWarnings(s string) string {
 	return strings.TrimSpace(strings.Join(keep, "\n"))
 }
 
-// These specs cover the dual API-version migration story:
+// These specs cover GarageCluster v1beta2 API behavior and v1beta1 retirement:
 //
-//  1. v1beta1 storage cluster works as-is (backward compat)
-//  2. v1beta1 gateway+connectTo works (backward compat for edge gateways)
-//  3. v1beta2 unified cluster (storage + gateway in one CR)
-//  4. v1beta2 edge gateway with connectTo.adminApiEndpoint
-//  5. Conversion round-trip via kubectl
-//  6. Scale subresource preserves the version-specific storage/gateway contract
-//  7. v1beta2 node-local pools survive a live v1beta1 read/write, while the
-//     conversion transport remains protected from v1beta1 clients
-//  8. v1beta1 dual-CR setup keeps working without migration
-//  9. Migration from two-CR (v1beta1) to single-CR (v1beta2) cleans layout
-//  10. Tombstone cleanup on gateway scale up/down
-//  11. Persistent gateway identity survives pod replacement
+//  1. Unserved v1beta1 GarageCluster manifests are rejected by the apiserver
+//  2. v1beta2 unified cluster (storage + gateway in one CR, defaulted role: Unified)
+//  3. v1beta2 edge gateway with connectTo (defaulted role: EdgeGateway)
+//  4. Tombstone cleanup on gateway scale up/down
+//  5. Persistent gateway identity survives pod replacement
 //
 // The suite assumes the operator is already deployed by the main e2e suite's
 // BeforeAll. We share its namespace and admin token where convenient and create
@@ -61,22 +53,13 @@ func stripKubectlWarnings(s string) string {
 
 var _ = Describe("Dual API Version", Ordered, Label("dual-version"), func() {
 	const (
-		testNS                 = "garage-dualver"
-		adminTokenSecret       = "garage-admin-token-dv"
-		adminTokenValue        = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-		v1Storage              = "v1-storage"
-		v1Gateway              = "v1-gateway"
-		v2Unified              = "v2-unified"
-		v2EdgeGateway          = "v2-edge-gateway"
-		v1RoundtripCluster     = "v1-roundtrip"
-		v2NodeLocalConversion  = "v2-node-local-conversion"
-		v1MigrateStorage       = "migrate-storage"
-		v1MigrateGateway       = "migrate-gateway"
-		v2ScaleCluster         = "v2-scale"
-		v2RotationCluster      = "v2-rotation"
-		v1beta2LossyAnnotation = "garage.rajsingh.info/v1beta2-only"
-		v1beta2NodeLocalMarker = "node-local-pools-present"
-		v1beta2NodeLocalData   = "garage.rajsingh.info/v1beta2-node-local-pools"
+		testNS            = "garage-dualver"
+		adminTokenSecret  = "garage-admin-token-dv"
+		adminTokenValue   = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		v2Unified         = "v2-unified"
+		v2EdgeGateway     = "v2-edge-gateway"
+		v2ScaleCluster    = "v2-scale"
+		v2RotationCluster = "v2-rotation"
 	)
 	type gatewayTopologySnapshot struct {
 		Metadata struct {
@@ -117,10 +100,6 @@ var _ = Describe("Dual API Version", Ordered, Label("dual-version"), func() {
 	}
 	applyManifest := func(manifest, description string) {
 		GinkgoHelper()
-		// The webhook route can briefly disappear during a controller rollout or
-		// EndpointSlice update. Applying an idempotent manifest is safe to retry;
-		// keep the retry bounded so a real schema/admission error is still reported
-		// by this spec.
 		Eventually(func(g Gomega) {
 			apply := exec.Command("kubectl", "apply", "-f", "-")
 			apply.Stdin = strings.NewReader(manifest)
@@ -206,143 +185,27 @@ stringData:
 		// Delete edge-gateway CRs before the storage CRs they reference so
 		// gateway finalizers can remove their roles cleanly while the storage
 		// clusters are still live.
-		for _, gw := range []string{v1Gateway, v2EdgeGateway, v1MigrateGateway} {
-			_, _ = utils.Run(exec.Command("kubectl", "delete", "garagecluster", gw, "-n", testNS,
-				"--ignore-not-found", "--wait=false"))
-		}
-		for _, gw := range []string{v1Gateway, v2EdgeGateway, v1MigrateGateway} {
-			_ = waitForE2EResourceDeleted("garagecluster", gw, testNS, time.Minute)
-		}
+		_, _ = utils.Run(exec.Command("kubectl", "delete", "garagecluster", v2EdgeGateway, "-n", testNS,
+			"--ignore-not-found", "--wait=false"))
+		_ = waitForE2EResourceDeleted("garagecluster", v2EdgeGateway, testNS, time.Minute)
 		cleanupAuto190(testNS, nil)
 	})
 
-	// Scenario 1: v1beta1 storage cluster works as-is.
-	It("accepts an existing-style v1beta1 storage CR and reconciles a StatefulSet+PVCs", func() {
+	// Scenario 1: GarageCluster v1beta1 is retired (served: false) in v0.10.0.
+	It("rejects unserved v1beta1 GarageCluster manifests", func() {
 		yaml := fmt.Sprintf(`
 apiVersion: garage.rajsingh.info/v1beta1
 kind: GarageCluster
 metadata:
-  name: %s
+  name: v1-retired
   namespace: %s
 spec:
   replicas: 1
-  replication:
-    factor: 1
-  storage:
-    metadata:
-      size: 1Gi
-    data:
-      size: 1Gi
-  resources:
-    limits: {memory: 256Mi}
-    requests: {memory: 128Mi}
-  securityContext:
-    runAsNonRoot: true
-    runAsUser: 1000
-    fsGroup: 1000
-    seccompProfile: {type: RuntimeDefault}
-  containerSecurityContext:
-    allowPrivilegeEscalation: false
-    runAsNonRoot: true
-    runAsUser: 1000
-    capabilities: {drop: [ALL]}
-    seccompProfile: {type: RuntimeDefault}
-  admin:
-    adminTokenSecretRef:
-      name: %s
-      key: admin-token
-  security:
-    allowInsecureSecretPermissions: true
-`, v1Storage, testNS, adminTokenSecret)
-
-		By("applying the v1beta1 storage manifest after the webhook route is ready")
-		applyManifest(yaml, "apply v1beta1 storage")
-
-		By("expecting the operator to reconcile a per-node StatefulSet (Auto mode → <cluster>-storage-0)")
-		Eventually(func(g Gomega) {
-			get := exec.Command("kubectl", "get", "statefulset", v1Storage+"-storage-0", "-n", testNS, "-o", "jsonpath={.spec.replicas}")
-			o, err := utils.Run(get)
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(o).To(Equal("1"))
-		}, 3*time.Minute, 5*time.Second).Should(Succeed())
-
-		By("expecting PVCs to be provisioned for metadata+data on the per-node STS")
-		Eventually(func(g Gomega) {
-			get := exec.Command("kubectl", "get", "pvc", "-n", testNS,
-				"-l", "garage.rajsingh.info/node="+v1Storage+"-storage-0", "-o", "jsonpath={.items[*].metadata.name}")
-			o, err := utils.Run(get)
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(o).NotTo(BeEmpty(), "expected at least one PVC for v1beta1 storage cluster's per-node STS")
-		}, 2*time.Minute, 5*time.Second).Should(Succeed())
-
-		By("expecting the cluster to expose its storage replicas under status.storageReplicas (v1beta2 view)")
-		Eventually(func(g Gomega) {
-			// Reading via v1beta2 endpoint should show new fields populated.
-			get := exec.Command("kubectl", "get", "garageclusters.v1beta2.garage.rajsingh.info", v1Storage, "-n", testNS,
-				"-o", "jsonpath={.status.storageReplicas}")
-			o, err := utils.Run(get)
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(o).To(Or(Equal("1"), Equal("")), "got %q", o)
-		}, 3*time.Minute, 5*time.Second).Should(Succeed())
-	})
-
-	// Scenario 2: v1beta1 gateway+connectTo works.
-	It("accepts an existing-style v1beta1 gateway CR with connectTo (edge gateway)", func() {
-		// The namespace enforces pod-security restricted, so this CR needs an
-		// explicit compliant pod template. Without it the edge gateway's
-		// StatefulSet is created but every pod is rejected at admission, and the
-		// later Scale scenario — which asserts status.replicas, not just object
-		// existence — can never observe a running replica.
-		yaml := fmt.Sprintf(`
-apiVersion: garage.rajsingh.info/v1beta1
-kind: GarageCluster
-metadata:
-  name: %s
-  namespace: %s
-spec:
-  replicas: 1
-  gateway: true
-  connectTo:
-    clusterRef:
-      name: %s
-  securityContext:
-    runAsNonRoot: true
-    runAsUser: 1000
-    fsGroup: 1000
-    seccompProfile: {type: RuntimeDefault}
-  containerSecurityContext:
-    allowPrivilegeEscalation: false
-    runAsNonRoot: true
-    runAsUser: 1000
-    capabilities: {drop: [ALL]}
-    seccompProfile: {type: RuntimeDefault}
-  admin:
-    adminTokenSecretRef:
-      name: %s
-      key: admin-token
-  security:
-    allowInsecureSecretPermissions: true
-`, v1Gateway, testNS, v1Storage, adminTokenSecret)
-
-		applyManifest(yaml, "apply v1beta1 gateway")
-
-		By("expecting a StatefulSet (gateway tier) — controller converts v1beta1 gateway=true to v1beta2 gateway tier")
-		Eventually(func(g Gomega) {
-			get := exec.Command("kubectl", "get", "statefulset", v1Gateway+"-gateway", "-n", testNS,
-				"-o", "jsonpath={.spec.replicas}")
-			o, err := utils.Run(get)
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(o).To(Equal("1"))
-		}, 3*time.Minute, 5*time.Second).Should(Succeed())
-
-		By("expecting a metadata PVC per gateway replica (persistent node identity)")
-		Eventually(func(g Gomega) {
-			get := exec.Command("kubectl", "get", "pvc", "-n", testNS,
-				"-l", "app.kubernetes.io/instance="+v1Gateway, "-o", "jsonpath={.items[*].metadata.name}")
-			o, err := utils.Run(get)
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(o).NotTo(BeEmpty(), "gateway pods must have metadata PVCs")
-		}, 2*time.Minute, 5*time.Second).Should(Succeed())
+`, testNS)
+		apply := exec.Command("kubectl", "apply", "-f", "-")
+		apply.Stdin = strings.NewReader(yaml)
+		out, err := utils.Run(apply)
+		Expect(err).To(HaveOccurred(), "expected v1beta1 GarageCluster to be rejected as unserved; output: %s", out)
 	})
 
 	// Scenario 3: v1beta2 unified cluster (storage + gateway in one CR).
@@ -446,7 +309,7 @@ spec:
       key: admin-token
   security:
     allowInsecureSecretPermissions: true
-`, v2EdgeGateway, testNS, v1Storage, adminTokenSecret)
+`, v2EdgeGateway, testNS, v2Unified, adminTokenSecret)
 
 		applyManifest(yaml, "apply v1beta2 edge gateway")
 
@@ -463,387 +326,6 @@ spec:
 			_, err := utils.Run(get)
 			g.Expect(err).To(HaveOccurred())
 		}, 2*time.Minute, 5*time.Second).Should(Succeed())
-	})
-
-	// Scenario 5: Conversion round-trip via kubectl.
-	It("converts a v1beta1 storage CR to v1beta2 via the conversion webhook on read", func() {
-		yaml := fmt.Sprintf(`
-apiVersion: garage.rajsingh.info/v1beta1
-kind: GarageCluster
-metadata:
-  name: %s
-  namespace: %s
-spec:
-  replicas: 1
-  replication: {factor: 1}
-  storage:
-    metadata: {size: 1Gi}
-    data:     {size: 1Gi}
-  nodeSelector:
-    role: storage
-  admin:
-    adminTokenSecretRef:
-      name: %s
-      key: admin-token
-  security:
-    allowInsecureSecretPermissions: true
-`, v1RoundtripCluster, testNS, adminTokenSecret)
-
-		applyManifest(yaml, "apply v1beta1 round-trip fixture")
-
-		By("reading via v1beta2 endpoint: expect tier-shaped JSON")
-		var out string
-		Eventually(func(g Gomega) {
-			get := exec.Command("kubectl", "get", "garageclusters.v1beta2.garage.rajsingh.info", v1RoundtripCluster, "-n", testNS,
-				"-o", "jsonpath={.spec.storage.replicas}")
-			var err error
-			out, err = utils.Run(get)
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(out).To(Equal("1"), "v1beta2 view should show storage.replicas=1, got %q", out)
-		}, 2*time.Minute, 5*time.Second).Should(Succeed())
-
-		By("reading podTemplate.nodeSelector via v1beta2")
-		Eventually(func(g Gomega) {
-			get := exec.Command("kubectl", "get", "garageclusters.v1beta2.garage.rajsingh.info", v1RoundtripCluster, "-n", testNS,
-				"-o", "jsonpath={.spec.storage.nodeSelector.role}")
-			var err error
-			out, err = utils.Run(get)
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(out).To(Equal("storage"), "v1beta2 view should lift nodeSelector into storage podTemplate, got %q", out)
-		}, 2*time.Minute, 5*time.Second).Should(Succeed())
-
-		By("reading via v1beta1 endpoint: expect old-shape JSON")
-		// Use the fully-qualified plural ("garageclusters.v1beta1.<group>"). The shortname
-		// form ("gc.v1beta1.<group>") triggers kubectl's REST mapper to resolve the storage
-		// version instead of the requested one, so the conversion webhook is bypassed and the
-		// raw v1beta2 object is returned (with no .spec.replicas).
-		Eventually(func(g Gomega) {
-			get := exec.Command("kubectl", "get", "garageclusters.v1beta1.garage.rajsingh.info", v1RoundtripCluster, "-n", testNS,
-				"-o", "jsonpath={.spec.replicas}")
-			var err error
-			out, err = utils.Run(get)
-			g.Expect(err).NotTo(HaveOccurred())
-			out = stripKubectlWarnings(out)
-			g.Expect(out).To(Equal("1"), "v1beta1 view should expose spec.replicas, got %q", out)
-		}, 2*time.Minute, 5*time.Second).Should(Succeed())
-	})
-
-	// Scenario 6: exercise the live Scale paths/selectors in both served API
-	// versions. v1beta1 retains its legacy edge-gateway target; v1beta2 targets
-	// only the Auto default storage group and rejects gateway-only writes.
-	It("exposes version-correct Scale targets without counting hidden tiers", func() {
-		defaultSelector := func(name string) string {
-			return "garage.rajsingh.info/cluster=" + name +
-				",garage.rajsingh.info/storage-group=default" +
-				",garage.rajsingh.info/tier=storage"
-		}
-		gatewaySelector := func(name string) string {
-			return "garage.rajsingh.info/cluster=" + name +
-				",garage.rajsingh.info/tier=gateway"
-		}
-
-		By("proving v1beta1 storage Scale targets the default storage group")
-		Eventually(func(g Gomega) {
-			scale, err := readGarageClusterScale("v1beta1", testNS, v1Storage)
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(scale.Spec.Replicas).To(Equal(int32(1)))
-			g.Expect(scale.Status.Replicas).To(Equal(int32(1)))
-			g.Expect(scale.Status.Selector).To(Equal(defaultSelector(v1Storage)))
-		}, 3*time.Minute, 5*time.Second).Should(Succeed())
-
-		By("proving v1beta1 edge Scale retains its gateway workload contract")
-		Eventually(func(g Gomega) {
-			scale, err := readGarageClusterScale("v1beta1", testNS, v1Gateway)
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(scale.Spec.Replicas).To(Equal(int32(1)))
-			g.Expect(scale.Status.Replicas).To(Equal(int32(1)))
-			g.Expect(scale.Status.Selector).To(Equal(gatewaySelector(v1Gateway)))
-		}, 3*time.Minute, 5*time.Second).Should(Succeed())
-
-		By("proving unified Scale excludes the hidden gateway tier through both API views")
-		Eventually(func(g Gomega) {
-			for _, apiVersion := range []string{"v1beta1", "v1beta2"} {
-				scale, err := readGarageClusterScale(apiVersion, testNS, v2Unified)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(scale.Spec.Replicas).To(Equal(int32(1)), "apiVersion %s", apiVersion)
-				g.Expect(scale.Status.Replicas).To(Equal(int32(1)), "apiVersion %s", apiVersion)
-				g.Expect(scale.Status.Selector).To(Equal(defaultSelector(v2Unified)),
-					"apiVersion %s must not select the gateway Pod", apiVersion)
-			}
-		}, 3*time.Minute, 5*time.Second).Should(Succeed())
-
-		By("proving a v1beta2 gateway-only Scale write fails closed")
-		out, err := utils.Run(exec.Command(
-			"kubectl", "scale", "garageclusters.v1beta2.garage.rajsingh.info", v2EdgeGateway,
-			"-n", testNS, "--replicas=2",
-		))
-		Expect(err).To(HaveOccurred())
-		// The scale webhook denies with a topology-specific message. kube-apiserver
-		// may also reject first: v1beta2 specReplicasPath is .spec.storage.replicas,
-		// so a gateway-only scale materializes spec.storage and trips the CEL
-		// storage-presence immutability rule.
-		Expect(out).To(Or(
-			ContainSubstring("v1beta2 Scale is available only for the Auto default storage group"),
-			ContainSubstring("spec.storage presence"),
-		))
-	})
-
-	// Scenario 7: exercise the v1beta2-only node-local pool conversion transport
-	// through the live API server. Suspension makes this an API/admission test:
-	// no DaemonSet, scheduling gate, activation label, or HostPath claim is
-	// allowed to obscure whether conversion itself is lossless and fail-closed.
-	It("preserves node-local pools through a v1beta1 write and protects the conversion transport", Label("node-local-conversion"), func() {
-		yaml := fmt.Sprintf(`
-apiVersion: garage.rajsingh.info/v1beta2
-kind: GarageCluster
-metadata:
-  name: %s
-  namespace: %s
-spec:
-  maintenance:
-    suspended: true
-  replication: {factor: 1}
-  storage:
-    replicas: 0
-    nodeLocalPools:
-      - name: local
-        selector:
-          matchLabels:
-            garage.rajsingh.info/e2e-conversion-never: "true"
-        capacity: 1Gi
-        metadata:
-          hostPath: /var/lib/garage-e2e-conversion/meta
-          hostPathType: Directory
-        data:
-          hostPath: /var/lib/garage-e2e-conversion/data
-          hostPathType: Directory
-  admin:
-    adminTokenSecretRef: {name: %s, key: admin-token}
-  security: {allowInsecureSecretPermissions: true}
-`, v2NodeLocalConversion, testNS, adminTokenSecret)
-
-		applyManifest(yaml, "apply suspended node-local conversion fixture")
-
-		readV1beta1 := func() map[string]any {
-			out, err := utils.Run(exec.Command(
-				"kubectl", "get", "garageclusters.v1beta1.garage.rajsingh.info",
-				v2NodeLocalConversion, "-n", testNS, "-o", "json",
-			))
-			Expect(err).NotTo(HaveOccurred(), "read node-local fixture through v1beta1: %s", out)
-			var view map[string]any
-			Expect(json.Unmarshal([]byte(stripKubectlWarnings(out)), &view)).To(Succeed())
-			return view
-		}
-		objectMap := func(parent map[string]any, key string) map[string]any {
-			value, ok := parent[key].(map[string]any)
-			Expect(ok).To(BeTrue(), "expected %q to be an object in %#v", key, parent)
-			return value
-		}
-		replaceV1beta1 := func(view map[string]any) (string, error) {
-			body, err := json.Marshal(view)
-			Expect(err).NotTo(HaveOccurred())
-			replace := exec.Command("kubectl", "replace", "-f", "-")
-			replace.Stdin = strings.NewReader(string(body))
-			return utils.Run(replace)
-		}
-		// Each negative case below is a read-modify-replace against a live object
-		// the operator is also writing (status, conditions). Losing that race
-		// returns 409 Conflict from optimistic concurrency *before* admission
-		// runs, so the rejection under test never happens. Retry on conflict with
-		// a fresh read so these assertions exercise the webhook, not resourceVersion
-		// timing.
-		expectRejected := func(mutate func(map[string]any), want string) {
-			GinkgoHelper()
-			Eventually(func(g Gomega) {
-				view := readV1beta1()
-				mutate(view)
-				out, err := replaceV1beta1(view)
-				g.Expect(err).To(HaveOccurred(), "expected %q to be rejected, got: %s", want, out)
-				g.Expect(out).NotTo(ContainSubstring("please apply your changes to the latest version"),
-					"lost the optimistic-concurrency race; retrying with a fresh read")
-				g.Expect(out).To(ContainSubstring(want))
-			}, time.Minute, 2*time.Second).Should(Succeed())
-		}
-
-		By("checking the final node-local conversion key and marker in the v1beta1 view")
-		view := readV1beta1()
-		annotations := objectMap(objectMap(view, "metadata"), "annotations")
-		payload, ok := annotations[v1beta2NodeLocalData].(string)
-		Expect(ok).To(BeTrue())
-		Expect(payload).NotTo(BeEmpty())
-		marker, ok := annotations[v1beta2LossyAnnotation].(string)
-		Expect(ok).To(BeTrue())
-		Expect(marker).To(Equal(v1beta2NodeLocalMarker),
-			"a pool-only projection must emit only the final node-local marker")
-		Expect(annotations).NotTo(HaveKey("garage.rajsingh.info/v1beta2-storage-pools"),
-			"an unreleased alias must never become an active conversion input")
-		Expect(marker).NotTo(ContainSubstring("storage-pools"))
-		var preservedPools []any
-		Expect(json.Unmarshal([]byte(payload), &preservedPools)).To(Succeed())
-		Expect(preservedPools).To(HaveLen(1))
-		if len(preservedPools) != 1 {
-			return
-		}
-		preservedPool, ok := preservedPools[0].(map[string]any)
-		Expect(ok).To(BeTrue())
-		Expect(preservedPool).To(HaveKeyWithValue("name", "local"))
-
-		By("editing a v1beta1-representable field and writing the complete v1beta1 view back")
-		// Same optimistic-concurrency race as expectRejected: the operator's
-		// status writes bump resourceVersion between our read and replace
-		// (runs 49647883918, 49654961116). Re-read and retry only on Conflict.
-		var out string
-		var err error
-		Eventually(func(g Gomega) {
-			fresh := readV1beta1()
-			objectMap(fresh, "spec")["imagePullPolicy"] = "Always"
-			out, err = replaceV1beta1(fresh)
-			if err != nil && strings.Contains(out, "please apply your changes to the latest version") {
-				g.Expect(err).NotTo(HaveOccurred(), "lost the optimistic-concurrency race; retrying with a fresh read")
-			}
-		}, time.Minute, 2*time.Second).Should(Succeed())
-		Expect(err).NotTo(HaveOccurred(), "replace node-local fixture through v1beta1: %s", out)
-
-		By("confirming v1beta2-only pools survived and transport annotations did not leak into stored hub state")
-		out, err = utils.Run(exec.Command(
-			"kubectl", "get", "garageclusters.v1beta2.garage.rajsingh.info",
-			v2NodeLocalConversion, "-n", testNS, "-o", "json",
-		))
-		Expect(err).NotTo(HaveOccurred())
-		var hub map[string]any
-		Expect(json.Unmarshal([]byte(out), &hub)).To(Succeed())
-		hubMetadata := objectMap(hub, "metadata")
-		hubAnnotations, _ := hubMetadata["annotations"].(map[string]any)
-		Expect(hubAnnotations).NotTo(HaveKey(v1beta2NodeLocalData))
-		if hubMarker, found := hubAnnotations[v1beta2LossyAnnotation]; found {
-			Expect(fmt.Sprint(hubMarker)).NotTo(ContainSubstring(v1beta2NodeLocalMarker))
-		}
-		hubSpec := objectMap(hub, "spec")
-		Expect(hubSpec).To(HaveKeyWithValue("imagePullPolicy", "Always"))
-		hubStorage := objectMap(hubSpec, "storage")
-		hubPools, ok := hubStorage["nodeLocalPools"].([]any)
-		Expect(ok).To(BeTrue())
-		Expect(hubPools).To(HaveLen(1))
-		if len(hubPools) != 1 {
-			return
-		}
-		Expect(hubPools).To(Equal(preservedPools),
-			"the complete selector/capacity/HostPath profile must survive the v1beta1 write")
-		hubPool, ok := hubPools[0].(map[string]any)
-		Expect(ok).To(BeTrue())
-		Expect(hubPool).To(HaveKeyWithValue("name", "local"))
-		Expect(objectMap(hubPool, "metadata")).To(HaveKeyWithValue("hostPath", "/var/lib/garage-e2e-conversion/meta"))
-		Expect(objectMap(hubPool, "data")).To(HaveKeyWithValue("hostPath", "/var/lib/garage-e2e-conversion/data"))
-
-		By("proving a v1beta1 client cannot remove the reserved pool payload")
-		expectRejected(func(v map[string]any) {
-			delete(objectMap(objectMap(v, "metadata"), "annotations"), v1beta2NodeLocalData)
-		}, "reserved conversion payload")
-
-		By("proving a v1beta1 client cannot mutate the reserved pool payload")
-		expectRejected(func(v map[string]any) {
-			objectMap(objectMap(v, "metadata"), "annotations")[v1beta2NodeLocalData] = "[]"
-		}, "reserved conversion payload")
-
-		By("proving a v1beta1 client cannot remove the reserved node-local marker")
-		expectRejected(func(v map[string]any) {
-			delete(objectMap(objectMap(v, "metadata"), "annotations"), v1beta2LossyAnnotation)
-		}, "must retain")
-
-		By("proving a v1beta1 client cannot replace the node-local marker with another component")
-		expectRejected(func(v map[string]any) {
-			objectMap(objectMap(v, "metadata"), "annotations")[v1beta2LossyAnnotation] = "gateway-tier-present"
-		}, "must retain")
-	})
-
-	// Scenario 8: keep both v1beta1 storage + v1beta1 gateway as separate CRs (legacy two-CR pattern).
-	It("reconciles two existing v1beta1 CRs (storage + gateway) without forcing migration", func() {
-		storageYAML := fmt.Sprintf(`
-apiVersion: garage.rajsingh.info/v1beta1
-kind: GarageCluster
-metadata:
-  name: %s
-  namespace: %s
-spec:
-  replicas: 1
-  replication: {factor: 1}
-  storage:
-    metadata: {size: 1Gi}
-    data:     {size: 1Gi}
-  admin:
-    adminTokenSecretRef: {name: %s, key: admin-token}
-  security: {allowInsecureSecretPermissions: true}
-`, v1MigrateStorage, testNS, adminTokenSecret)
-
-		applyManifest(storageYAML, "apply legacy storage fixture")
-
-		gatewayYAML := fmt.Sprintf(`
-apiVersion: garage.rajsingh.info/v1beta1
-kind: GarageCluster
-metadata:
-  name: %s
-  namespace: %s
-spec:
-  replicas: 1
-  gateway: true
-  connectTo:
-    clusterRef: {name: %s}
-  admin:
-    adminTokenSecretRef: {name: %s, key: admin-token}
-  security: {allowInsecureSecretPermissions: true}
-`, v1MigrateGateway, testNS, v1MigrateStorage, adminTokenSecret)
-
-		applyManifest(gatewayYAML, "apply legacy gateway fixture")
-
-		By("verifying both CRs reconcile to expected workloads")
-		// Post-#190: storage tier reconciles to per-node STS named <cluster>-storage-N.
-		Eventually(func(g Gomega) {
-			_, err := utils.Run(exec.Command("kubectl", "get", "statefulset", v1MigrateStorage+"-storage-0", "-n", testNS))
-			g.Expect(err).NotTo(HaveOccurred())
-		}, 3*time.Minute, 5*time.Second).Should(Succeed())
-		Eventually(func(g Gomega) {
-			_, err := utils.Run(exec.Command("kubectl", "get", "statefulset", v1MigrateGateway+"-gateway", "-n", testNS))
-			g.Expect(err).NotTo(HaveOccurred())
-		}, 3*time.Minute, 5*time.Second).Should(Succeed())
-	})
-
-	// Scenario 9: migrate two-CR (v1beta1 storage + v1beta1 gateway) into one v1beta2 unified CR.
-	It("supports migrating a two-CR setup to a single v1beta2 unified CR", func() {
-		Skip("requires careful inter-test ordering and a clean layout; covered manually for now")
-
-		By("deleting the v1beta1 gateway CR; the v1beta1 storage CR survives")
-		_, err := utils.Run(exec.Command("kubectl", "delete", "garageclusters.v1beta1.garage.rajsingh.info", v1MigrateGateway,
-			"-n", testNS, "--ignore-not-found", "--timeout=2m"))
-		Expect(err).NotTo(HaveOccurred())
-
-		By("updating the v1beta1 storage CR to v1beta2 unified form (kubectl apply with new apiVersion is rejected — must delete+recreate or apply via patch)")
-		yaml := fmt.Sprintf(`
-apiVersion: garage.rajsingh.info/v1beta2
-kind: GarageCluster
-metadata:
-  name: %s
-  namespace: %s
-spec:
-  replication: {factor: 1}
-  storage:
-    replicas: 1
-    metadata: {size: 1Gi}
-    data:     {size: 1Gi}
-  gateway:
-    replicas: 1
-  admin:
-    adminTokenSecretRef: {name: %s, key: admin-token}
-  security: {allowInsecureSecretPermissions: true}
-`, v1MigrateStorage, testNS, adminTokenSecret)
-		applyManifest(yaml, "apply migrated unified fixture")
-
-		By("operator must clean up stale tier:gateway entries from the deleted v1beta1 gateway CR")
-		Eventually(func(g Gomega) {
-			out, err := utils.Run(exec.Command("kubectl", "get", "garageclusters.v1beta2.garage.rajsingh.info", v1MigrateStorage, "-n", testNS,
-				"-o", "jsonpath={.status.pendingGatewayTombstones}"))
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(out).To(Or(Equal("[]"), Equal("")), "expected pendingGatewayTombstones empty after cleanup, got %q", out)
-		}, 5*time.Minute, 10*time.Second).Should(Succeed())
 	})
 
 	// Scenario 10: tombstone cleanup on gateway scale up/down.
@@ -1060,22 +542,4 @@ spec:
 		}, 5*time.Minute, 10*time.Second).Should(Succeed())
 	})
 
-	// Scenario 12: explicit representationally incomplete v1beta1 projection of
-	// a unified v1beta2 CR. Its reserved payload keeps the actual round-trip
-	// lossless; this assertion covers the visible marker.
-	It("annotates the v1beta1 view of a unified v1beta2 CR with the v1beta2-only marker", func() {
-		// v2Unified was created in scenario 3 with both storage and gateway tiers.
-		By("reading via v1beta1 endpoint and inspecting the annotation")
-		var out string
-		Eventually(func(g Gomega) {
-			get := exec.Command("kubectl", "get", "garageclusters.v1beta1.garage.rajsingh.info", v2Unified, "-n", testNS,
-				"-o", "jsonpath={.metadata.annotations."+strings.ReplaceAll(v1beta2LossyAnnotation, ".", "\\.")+"}")
-			var err error
-			out, err = utils.Run(get)
-			g.Expect(err).NotTo(HaveOccurred())
-			out = stripKubectlWarnings(out)
-			g.Expect(out).To(Equal("gateway-tier-present"),
-				"v1beta1 view of unified CR should be annotated with v1beta2-only marker; got %q", out)
-		}, 2*time.Minute, 5*time.Second).Should(Succeed())
-	})
 })

@@ -18,6 +18,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 V1ALPHA1_STUB = ROOT / "config/crd/compat/v1alpha1_stub_version.yaml"
+V1BETA1_STUB = ROOT / "config/crd/compat/v1beta1_stub_version.yaml"
 
 # CRDs that need legacy version entries preserved so Kubernetes accepts an upgrade
 # when the cluster still has those versions listed in status.storedVersions.
@@ -35,6 +36,13 @@ COMPAT_VERSIONS = {
     "garage.rajsingh.info_garageclusters.yaml": V1ALPHA1_STUB,
     "garage.rajsingh.info_garagekeys.yaml": V1ALPHA1_STUB,
     "garage.rajsingh.info_garagenodes.yaml": V1ALPHA1_STUB,
+}
+
+# CRDs whose controller-gen-emitted legacy version is replaced with a minimal
+# served=false/storage=false stub while keeping the Go conversion spoke intact
+# so untouched etcd objects stored at the legacy version still decode cleanly.
+REPLACE_VERSIONS = {
+    "garage.rajsingh.info_garageclusters.yaml": ("v1beta1", V1BETA1_STUB),
 }
 
 # CRDs that need a conversion webhook (multi-version with non-identical schemas).
@@ -63,6 +71,37 @@ def version_name_present(crd_text: str, version_name: str) -> bool:
     )
 
 
+def replace_version_entry(crd_text: str, version_name: str, replacement_block: str) -> tuple[str, bool]:
+    """Replace the spec.versions item matching version_name without reformatting the rest."""
+    versions_marker = "  versions:\n"
+    v_idx = crd_text.find(versions_marker)
+    if v_idx == -1:
+        raise ValueError("cannot find spec.versions")
+    lines = crd_text[v_idx + len(versions_marker):].splitlines(keepends=True)
+    # Split into version items (each starts with "  - ") until a line with indent <= 2 not starting with "  - "
+    items: list[tuple[int, int]] = []
+    cur_start: int | None = None
+    end_of_versions = len(lines)
+    for i, line in enumerate(lines):
+        if line.startswith("  - "):
+            if cur_start is not None:
+                items.append((cur_start, i))
+            cur_start = i
+        elif not line.startswith("    ") and line.strip() != "":
+            end_of_versions = i
+            break
+    if cur_start is not None:
+        items.append((cur_start, end_of_versions))
+    for start, end in items:
+        chunk = "".join(lines[start:end])
+        if f"\n    name: {version_name}\n" in chunk or chunk.startswith(f"  - name: {version_name}\n"):
+            if chunk == replacement_block:
+                return crd_text, False
+            new_tail = "".join(lines[:start]) + replacement_block + "".join(lines[end:])
+            return crd_text[:v_idx + len(versions_marker)] + new_tail, True
+    return crd_text, False
+
+
 def main() -> int:
     crd_dir = ROOT / "config/crd/bases"
     changed = False
@@ -82,6 +121,22 @@ def main() -> int:
                 p.unlink()
                 changed = True
                 print(f"removed spurious CRD {p}")
+
+    for crd_name, (version_name, stub_path) in REPLACE_VERSIONS.items():
+        crd_path = crd_dir / crd_name
+        if not crd_path.exists():
+            print(f"missing CRD: {crd_path}", file=sys.stderr)
+            return 1
+        crd_text = crd_path.read_text()
+        stub_text = stub_path.read_text().rstrip() + "\n"
+        indented_stub = "".join(
+            f"  {line}\n" if line else "\n" for line in stub_text.splitlines()
+        )
+        new_text, replaced = replace_version_entry(crd_text, version_name, indented_stub)
+        if replaced:
+            crd_path.write_text(new_text)
+            changed = True
+            print(f"replaced {crd_name} version {version_name} with unserved stub")
 
     for crd_name, compat_path in COMPAT_VERSIONS.items():
         crd_path = crd_dir / crd_name

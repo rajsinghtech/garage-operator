@@ -25,9 +25,6 @@ new `GarageCluster` manifests should use v1beta2.
 
 | Sample | Covers |
 | --- | --- |
-| [`garage_v1beta1_garagecluster.yaml`](https://github.com/rajsinghtech/garage-operator/blob/main/config/samples/garage_v1beta1_garagecluster.yaml) | Legacy storage-only cluster shape and conversion |
-| [`garage_v1beta1_garagecluster_ephemeral.yaml`](https://github.com/rajsinghtech/garage-operator/blob/main/config/samples/garage_v1beta1_garagecluster_ephemeral.yaml) | Legacy disposable `EmptyDir` clusters |
-| [`garage_v1beta1_garagecluster_gateway.yaml`](https://github.com/rajsinghtech/garage-operator/blob/main/config/samples/garage_v1beta1_garagecluster_gateway.yaml) | Legacy gateway conversion to the v1beta2 edge shape |
 | [`garage_v1beta1_garagebucket.yaml`](https://github.com/rajsinghtech/garage-operator/blob/main/config/samples/garage_v1beta1_garagebucket.yaml) | Quotas, website configuration, key grants, lifecycle rules, and the default `Delete` policy |
 | [`garage_v1beta1_garagebucket_cross_namespace.yaml`](https://github.com/rajsinghtech/garage-operator/blob/main/config/samples/garage_v1beta1_garagebucket_cross_namespace.yaml) | Destination-namespace `GarageReferenceGrant` plus a cross-namespace bucket |
 | [`garage_v1beta1_garagekey.yaml`](https://github.com/rajsinghtech/garage-operator/blob/main/config/samples/garage_v1beta1_garagekey.yaml) | Generated, imported, cluster-wide, and bucket-scoped S3 credentials |
@@ -75,7 +72,6 @@ are what Kubernetes applies.
 Available schemas include:
 
 - [`garagecluster_v1beta2.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagecluster_v1beta2.json)
-- [`garagecluster_v1beta1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagecluster_v1beta1.json)
 - [`garagebucket_v1beta1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagebucket_v1beta1.json)
 - [`garagekey_v1beta1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagekey_v1beta1.json)
 - [`garagenode_v1beta1.json`](https://github.com/rajsinghtech/garage-operator/blob/main/schemas/garagenode_v1beta1.json)

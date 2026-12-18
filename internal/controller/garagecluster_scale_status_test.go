@@ -105,9 +105,9 @@ func TestObserveGarageClusterScaleKeepsAggregateMembersOutOfScale(t *testing.T) 
 				Spec: garagev1beta2.GarageClusterSpec{
 					LayoutPolicy: LayoutPolicyAuto,
 					Storage: &garagev1beta2.StorageSpec{
-						Replicas:       0,
-						LayoutPolicy:   LayoutPolicyManual,
-						NodeLocalPools: []garagev1beta2.NodeLocalPoolSpec{{Name: testTagLocal}},
+						Replicas:                 0,
+						DefaultGroupLayoutPolicy: LayoutPolicyManual,
+						NodeLocalPools:           []garagev1beta2.NodeLocalPoolSpec{{Name: testTagLocal}},
 					},
 				},
 			},

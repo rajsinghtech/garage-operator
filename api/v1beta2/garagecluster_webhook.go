@@ -102,6 +102,11 @@ type GarageClusterDefaulter struct{}
 func (d *GarageClusterDefaulter) Default(ctx context.Context, obj *GarageCluster) error {
 	garageclusterlog.Info("default", "name", obj.Name)
 
+	if obj.Spec.Role == "" {
+		if inferred := obj.InferredRole(); inferred != "" {
+			obj.Spec.Role = inferred
+		}
+	}
 	if obj.Spec.LayoutPolicy == "" {
 		obj.Spec.LayoutPolicy = layoutPolicyAuto
 	}
@@ -180,7 +185,7 @@ func (v *GarageClusterValidator) ValidateUpdate(ctx context.Context, oldObj, new
 	if err := (&GarageClusterDefaulter{}).Default(ctx, oldDefaulted); err != nil {
 		return nil, err
 	}
-	allowUnchangedLegacy := equality.Semantic.DeepEqual(oldDefaulted.Spec, newObj.Spec)
+	allowUnchangedLegacy := equality.Semantic.DeepEqual(oldObj.Spec, newObj.Spec) || equality.Semantic.DeepEqual(oldDefaulted.Spec, newObj.Spec)
 
 	grandfatherManagedName, err := validateManagedGarageClusterNameUpdate(oldObj, newObj)
 	if err != nil {
@@ -265,7 +270,7 @@ func (v *GarageClusterValidator) ValidateUpdate(ctx context.Context, oldObj, new
 		return warnings, err
 	}
 	warnings = append(warnings, siteRoleWarnings...)
-	if oldObj.Status.StorageDrain != nil && !equality.Semantic.DeepEqual(oldObj.Spec, newObj.Spec) {
+	if oldObj.Status.StorageDrain != nil && !specUnchanged {
 		return warnings, fmt.Errorf("spec cannot change while status.storageDrain transaction %q is active; wait for its exact actor to complete", oldObj.Status.StorageDrain.TransactionID)
 	}
 	if oldObj.Status.StorageDrain != nil &&
@@ -277,7 +282,7 @@ func (v *GarageClusterValidator) ValidateUpdate(ctx context.Context, oldObj, new
 			newObj.Annotations[storageRolloutRecoveryAnnotation] == "" {
 			return warnings, fmt.Errorf("annotation %s cannot be removed until the exact status.storageRollout actor converges", storageRolloutRecoveryAnnotation)
 		}
-		if !equality.Semantic.DeepEqual(oldObj.Spec, newObj.Spec) {
+		if !specUnchanged {
 			if !storageRolloutRecoverySafeSpecChange(oldObj, newObj) {
 				// Name the transaction that actually froze the spec, and the exact
 				// actor it owns. The recovery annotation this branch used to name is
@@ -315,7 +320,7 @@ func (v *GarageClusterValidator) ValidateUpdate(ctx context.Context, oldObj, new
 	oldStorage := oldObj.EffectiveStorageLayoutPolicy()
 	newStorage := newObj.EffectiveStorageLayoutPolicy()
 	if oldStorage == layoutPolicyManual && newStorage != "" && newStorage != layoutPolicyManual {
-		return warnings, fmt.Errorf("spec.storage.layoutPolicy transition from Manual to Auto is not supported (one-way only) — see issue #190")
+		return warnings, fmt.Errorf("spec.storage.defaultGroupLayoutPolicy transition from Manual to Auto is not supported (one-way only) — see issue #190")
 	}
 	oldPools := nodeLocalPoolMap(oldObj)
 	newPools := nodeLocalPoolMap(newObj)
@@ -527,11 +532,6 @@ func (r *GarageCluster) validateGarageClusterWithOptions(allowLegacyConversionBu
 			warnings = append(warnings, w)
 		}
 	}
-	if r.Spec.Security != nil && r.Spec.Security.TLS != nil &&
-		(r.Spec.Security.TLS.Enabled || r.Spec.Security.TLS.CertSecretRef != nil ||
-			r.Spec.Security.TLS.KeySecretRef != nil || r.Spec.Security.TLS.CASecretRef != nil) {
-		return warnings, fmt.Errorf("spec.security.tls is unsupported: Garage removed the rpc_tls configuration; use the shared authenticated RPC protocol over a private network or a transparent service-mesh tunnel")
-	}
 	if value, requested := r.Annotations[drainPreparationAnnotation]; requested {
 		if value != stringTrue {
 			return warnings, fmt.Errorf("annotation %s must be \"true\" when present", drainPreparationAnnotation)
@@ -701,10 +701,6 @@ func (r *GarageCluster) validateGarageClusterWithOptions(allowLegacyConversionBu
 	if err := r.validateLayoutManagement(); err != nil {
 		return warnings, err
 	}
-	if r.Spec.LayoutManagement != nil && r.Spec.LayoutManagement.MinNodesHealthy > 0 { //nolint:staticcheck
-		warnings = append(warnings, "spec.layoutManagement.minNodesHealthy is deprecated and currently has no effect; it will be removed in the next API version")
-	}
-
 	if r.isMetadataEphemeral() {
 		warnings = append(warnings, "storage.metadata.type=EmptyDir: Node identity will be lost on pod restart")
 	}

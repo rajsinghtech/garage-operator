@@ -219,11 +219,6 @@ func (r *GarageClusterReconciler) reconcileGarageCluster(ctx context.Context, re
 	// whose canonical layout owner (connectTo.clusterRef chain) is a Follower.
 	ctx = withLayoutSiteGuard(ctx, r.safetyReader(), cluster)
 	if cluster.DeletionTimestamp.IsZero() && cluster.Spec.ConnectTo != nil && cluster.Spec.ConnectTo.ClusterRef != nil {
-		if cluster.Spec.ConnectTo.ClusterRef.KubeConfigSecretRef != nil {
-			return r.updateStatus(ctx, cluster, PhaseFailed, fmt.Errorf(
-				"spec.connectTo.clusterRef.kubeConfigSecretRef is not supported; the operator can reference GarageClusters only through its configured Kubernetes client",
-			))
-		}
 		if namespace := cluster.Spec.ConnectTo.ClusterRef.Namespace; namespace != "" && namespace != cluster.Namespace {
 			return r.updateStatus(ctx, cluster, PhaseFailed, fmt.Errorf(
 				"spec.connectTo.clusterRef.namespace must be empty or match metadata.namespace",
@@ -1378,10 +1373,6 @@ func garageClusterReferencesSecretName(cluster *garagev1beta2.GarageCluster, nam
 	if cluster.Spec.Discovery != nil && cluster.Spec.Discovery.Consul != nil {
 		consul := cluster.Spec.Discovery.Consul
 		selectors = append(selectors, consul.CACertSecretRef, consul.ClientCertSecretRef, consul.ClientKeySecretRef, consul.TokenSecretRef)
-	}
-	if cluster.Spec.Security != nil && cluster.Spec.Security.TLS != nil {
-		tls := cluster.Spec.Security.TLS
-		selectors = append(selectors, tls.CertSecretRef, tls.KeySecretRef, tls.CASecretRef)
 	}
 	if cluster.Spec.ConnectTo != nil {
 		selectors = append(selectors, cluster.Spec.ConnectTo.RPCSecretRef, cluster.Spec.ConnectTo.AdminTokenSecretRef)

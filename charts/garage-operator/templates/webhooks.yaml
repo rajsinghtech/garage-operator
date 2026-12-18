@@ -112,27 +112,6 @@ webhooks:
     - garageclusters
   sideEffects: None
   {{- include "garage-operator.webhookNamespaceSelector" . | nindent 2 }}
-- name: mgarageclusterv1beta1.kb.io
-  admissionReviewVersions:
-  - v1
-  clientConfig:
-    service:
-      name: {{ include "garage-operator.webhookServiceName" . }}
-      namespace: {{ .Release.Namespace }}
-      path: /mutate-garage-rajsingh-info-v1beta1-garagecluster
-  failurePolicy: {{ .Values.webhooks.failurePolicy }}
-  rules:
-  - apiGroups:
-    - garage.rajsingh.info
-    apiVersions:
-    - v1beta1
-    operations:
-    - CREATE
-    - UPDATE
-    resources:
-    - garageclusters
-  sideEffects: None
-  {{- include "garage-operator.webhookNamespaceSelector" . | nindent 2 }}
 - name: mgaragekey.kb.io
   admissionReviewVersions:
   - v1
@@ -270,28 +249,6 @@ webhooks:
     - garage.rajsingh.info
     apiVersions:
     - v1beta2
-    operations:
-    - CREATE
-    - UPDATE
-    - DELETE
-    resources:
-    - garageclusters
-  sideEffects: None
-  {{- include "garage-operator.webhookNamespaceSelector" . | nindent 2 }}
-- name: vgarageclusterv1beta1.kb.io
-  admissionReviewVersions:
-  - v1
-  clientConfig:
-    service:
-      name: {{ include "garage-operator.webhookServiceName" . }}
-      namespace: {{ .Release.Namespace }}
-      path: /validate-garage-rajsingh-info-v1beta1-garagecluster
-  failurePolicy: {{ .Values.webhooks.failurePolicy }}
-  rules:
-  - apiGroups:
-    - garage.rajsingh.info
-    apiVersions:
-    - v1beta1
     operations:
     - CREATE
     - UPDATE

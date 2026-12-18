@@ -90,14 +90,12 @@ func TestV1Beta2AdminEndpointAndBindValidation(t *testing.T) {
 	}
 }
 
-func TestV1Beta2RejectsUnsupportedExternalIPPublicEndpoint(t *testing.T) {
-	endpoint := &PublicEndpointConfig{
-		Type:         "LoadBalancer",
-		LoadBalancer: &LoadBalancerEndpointConfig{},
-		ExternalIP:   &ExternalIPEndpointConfig{AddressTemplate: "garage-{{.Index}}.example.test"},
-	}
-	if err := validateSupportedPublicEndpoint(endpoint, "spec.publicEndpoint"); err == nil {
-		t.Fatal("ignored ExternalIP public endpoint config accepted")
+func TestV1Beta2RejectsUnsupportedPublicEndpointType(t *testing.T) {
+	for _, typ := range []string{"ExternalIP", "Headless"} {
+		endpoint := &PublicEndpointConfig{Type: typ}
+		if err := validateSupportedPublicEndpoint(endpoint, "spec.publicEndpoint"); err == nil {
+			t.Fatalf("unsupported %s public endpoint type accepted", typ)
+		}
 	}
 }
 
@@ -120,8 +118,7 @@ func TestV1Beta2GarageClusterUpdateGrandfathersUnchangedStrictFields(t *testing.
 			},
 			Replication: &ReplicationConfig{Factor: 1},
 			PublicEndpoint: &PublicEndpointConfig{
-				Type:       "ExternalIP",
-				ExternalIP: &ExternalIPEndpointConfig{AddressTemplate: "garage-{{.Index}}.example.test"},
+				Type: "ExternalIP",
 			},
 		},
 	}
@@ -144,7 +141,7 @@ func TestV1Beta2GarageClusterUpdateGrandfathersUnchangedStrictFields(t *testing.
 	}
 	introduced := validOld.DeepCopy()
 	introduced.Spec.PublicEndpoint = old.Spec.PublicEndpoint.DeepCopy()
-	if _, err := validator.ValidateUpdate(ctx, validOld, introduced); err == nil || !strings.Contains(err.Error(), "externalIP") {
+	if _, err := validator.ValidateUpdate(ctx, validOld, introduced); err == nil || !strings.Contains(err.Error(), "LoadBalancer or NodePort") {
 		t.Fatalf("new unsupported ExternalIP endpoint was accepted: %v", err)
 	}
 }

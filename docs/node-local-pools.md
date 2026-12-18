@@ -157,7 +157,7 @@ spec:
           rpcPublicAddrTemplate: "{nodeName}.storage.example.net:3901"
 ```
 
-`storage.layoutPolicy: Manual` affects only the default StatefulSet/PVC group.
+`storage.defaultGroupLayoutPolicy: Manual` affects only the default StatefulSet/PVC group.
 `nodeLocalPools` remain operator-owned.
 When the default StatefulSet/PVC group's `replicas` is `0`, its `metadata` and
 `data` may be omitted; they remain required whenever that group has replicas.

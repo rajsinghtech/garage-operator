@@ -14,10 +14,6 @@ GarageBucketSpec defines the desired state of GarageBucket
 | --- | --- | --- | --- |
 | `bucketId` | string |  | BucketID pins this resource to a pre-existing Garage bucket ID. When set, the operator will never create a new bucket — it only manages settings and key permissions for the identified bucket. Takes priority over GlobalAlias-based lookup. Useful for importing existing buckets and for recovery after cluster incidents. |
 | `clusterRef` | object | required | ClusterRef references the GarageCluster this bucket belongs to |
-| `clusterRef.kubeConfigSecretRef` | object |  | KubeConfigSecretRef is reserved for a future remote Kubernetes client integration. It is currently rejected by admission because the operator does not use it. |
-| `clusterRef.kubeConfigSecretRef.key` | string | required | The key of the secret to select from. Must be a valid secret key. |
-| `clusterRef.kubeConfigSecretRef.name` | string | default: "" | Name of the referent. This field is effectively required, but due to backwards compatibility is allowed to be empty. Instances of this type with an empty value here are almost certainly wrong. More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names |
-| `clusterRef.kubeConfigSecretRef.optional` | boolean |  | Specify whether the Secret or its key must be defined |
 | `clusterRef.name` | string | required; max length: 253 | Name of the GarageCluster resource. |
 | `clusterRef.namespace` | string | max length: 63 | Namespace of the GarageCluster. Defaults to the referencing resource's namespace. Cross-namespace references require a GarageReferenceGrant where supported by the owning resource. GarageNode and GarageAdminToken reject them. |
 | `deletionPolicy` | string | default: "Delete"; enum: \["Delete", "Retain"\] | DeletionPolicy controls whether deleting this resource also deletes the corresponding Garage bucket. The default is Delete. |
@@ -77,7 +73,7 @@ GarageBucketSpec defines the desired state of GarageBucket
 
 - clusterRef.name is immutable after creation: `self.clusterRef.name == oldSelf.clusterRef.name`
 
-- clusterRef.namespace is immutable after creation: `!has(self.clusterRef.__namespace__) || !has(oldSelf.clusterRef.__namespace__) || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__`
+- clusterRef.namespace is immutable after creation: `has(self.clusterRef.__namespace__) == has(oldSelf.clusterRef.__namespace__) && (!has(self.clusterRef.__namespace__) || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__)`
 
 - websiteExposure requires spec.website.enabled: true: `!has(self.websiteExposure) || (has(self.website) && has(self.website.enabled) && self.website.enabled)`
 

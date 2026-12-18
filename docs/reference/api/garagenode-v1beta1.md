@@ -112,10 +112,6 @@ GarageNodeSpec defines the desired state of GarageNode. A GarageNode represents 
 | `backing` | string | enum: \["StatefulSet", "NodeLocalPool"\] | Backing selects the workload that backs this node's pod. StatefulSet (default when empty): this GarageNode owns a single-replica StatefulSet. NodeLocalPool: the pod comes from a cluster-owned node-local workload in spec.storage.nodeLocalPools — no StatefulSet, ConfigMap, or Service is created by this GarageNode; it only manages the Garage layout role for the Kubernetes Node and membership set named below. Immutable after creation. |
 | `capacity` | integer or string | pattern: "^(\\+\|-)?((\[0-9\]+(\\.\[0-9\]*)?)\|(\\.\[0-9\]+))((\[KMGTPE\]i)\|\[numkMGTPE\]\|(\[eE\](\\+\|-)?((\[0-9\]+(\\.\[0-9\]*)?)\|(\\.\[0-9\]+))))?$" | Capacity is the storage capacity to report to Garage for this node. Required unless Gateway is true. |
 | `clusterRef` | object | required | ClusterRef references the GarageCluster this node belongs to. The GarageNode inherits configuration from this cluster. |
-| `clusterRef.kubeConfigSecretRef` | object |  | KubeConfigSecretRef is reserved for a future remote Kubernetes client integration. It is currently rejected by admission because the operator does not use it. |
-| `clusterRef.kubeConfigSecretRef.key` | string | required | The key of the secret to select from. Must be a valid secret key. |
-| `clusterRef.kubeConfigSecretRef.name` | string | default: "" | Name of the referent. This field is effectively required, but due to backwards compatibility is allowed to be empty. Instances of this type with an empty value here are almost certainly wrong. More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names |
-| `clusterRef.kubeConfigSecretRef.optional` | boolean |  | Specify whether the Secret or its key must be defined |
 | `clusterRef.name` | string | required; max length: 253 | Name of the GarageCluster resource. |
 | `clusterRef.namespace` | string | max length: 63 | Namespace of the GarageCluster. Defaults to the referencing resource's namespace. Cross-namespace references require a GarageReferenceGrant where supported by the owning resource. GarageNode and GarageAdminToken reject them. |
 | `containerSecurityContext` | object |  | ContainerSecurityContext overrides the container-level security context for this node. If not specified, inherits from GarageCluster. |
@@ -181,10 +177,6 @@ GarageNodeSpec defines the desired state of GarageNode. A GarageNode represents 
 | `external.address` | string | required; min length: 1 | Address is the IP or hostname of the external node |
 | `external.port` | integer | default: 3901; format: "int32"; min: 1; max: 65535 | Port is the RPC port of the external node |
 | `external.remoteClusterRef` | object |  | RemoteClusterRef is retained for API compatibility but is not supported. Setting it is rejected because the operator has no remote-cluster client integration for GarageNode reconciliation. |
-| `external.remoteClusterRef.kubeConfigSecretRef` | object |  | KubeConfigSecretRef is reserved for a future remote Kubernetes client integration. It is currently rejected by admission because the operator does not use it. |
-| `external.remoteClusterRef.kubeConfigSecretRef.key` | string | required | The key of the secret to select from. Must be a valid secret key. |
-| `external.remoteClusterRef.kubeConfigSecretRef.name` | string | default: "" | Name of the referent. This field is effectively required, but due to backwards compatibility is allowed to be empty. Instances of this type with an empty value here are almost certainly wrong. More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names |
-| `external.remoteClusterRef.kubeConfigSecretRef.optional` | boolean |  | Specify whether the Secret or its key must be defined |
 | `external.remoteClusterRef.name` | string | required; max length: 253 | Name of the GarageCluster resource. |
 | `external.remoteClusterRef.namespace` | string | max length: 63 | Namespace of the GarageCluster. Defaults to the referencing resource's namespace. Cross-namespace references require a GarageReferenceGrant where supported by the owning resource. GarageNode and GarageAdminToken reject them. |
 | `extraContainers` | array of object | max items: 16; validation: container name is operator-reserved | ExtraContainers run beside the Garage container in the same pod and network namespace. They cannot mount operator-owned volumes. |
@@ -215,19 +207,16 @@ GarageNodeSpec defines the desired state of GarageNode. A GarageNode represents 
 | `podLabels` | map of string |  | PodLabels are additional labels to add to this node's pod. Merged with labels from GarageCluster (node-specific takes precedence). |
 | `priorityClassName` | string |  | PriorityClassName overrides the priority class for this node's pod. If not specified, inherits from GarageCluster. |
 | `publicEndpoint` | object |  | PublicEndpoint configures a Kubernetes Service exposing this node's RPC port. Parallel to GarageCluster's spec.publicEndpoint. When set to LoadBalancer type without network.rpcPublicAddr, the operator derives rpc_public_addr from the assigned ingress IP automatically. |
-| `publicEndpoint.externalIP` | object |  | ExternalIP is retained for API compatibility but is not supported. Setting it is rejected because the operator does not consume the explicit address mapping or template. |
-| `publicEndpoint.externalIP.addressTemplate` | string |  | AddressTemplate is retained for API compatibility but is unsupported. |
-| `publicEndpoint.externalIP.addresses` | map of string |  | Addresses is retained for API compatibility but is unsupported. |
-| `publicEndpoint.loadBalancer` | object |  | LoadBalancer configuration |
+| `publicEndpoint.loadBalancer` | object |  | LoadBalancer configuration (used when type is LoadBalancer) |
 | `publicEndpoint.loadBalancer.annotations` | map of string |  | Annotations to add to the service. |
 | `publicEndpoint.loadBalancer.labels` | map of string |  | Labels to add to the service. Operator-managed labels take precedence on conflict. |
 | `publicEndpoint.loadBalancer.perNode` | boolean |  | PerNode creates a separate LoadBalancer service per GarageCluster pod instead of one shared LoadBalancer service. In auto-layout GarageCluster mode, those services are used for operator-driven reverse ConnectClusterNodes calls; the pods still share one Garage ConfigMap, so distinct per-pod rpc_public_addr values are not written into Garage config. Use Manual layout with GarageNode resources when each node also needs its own advertised rpc_public_addr. |
-| `publicEndpoint.nodePort` | object |  | NodePort configuration |
+| `publicEndpoint.nodePort` | object |  | NodePort configuration (used when type is NodePort) |
 | `publicEndpoint.nodePort.annotations` | map of string |  | Annotations to add to the service. |
 | `publicEndpoint.nodePort.basePort` | integer | format: "int32"; min: 30000; max: 32767 | BasePort is the starting NodePort; Garage pod N is exposed on BasePort+N. If omitted, the controller allocates starting from the RPC port base (30901). |
 | `publicEndpoint.nodePort.externalAddresses` | array of string | required | ExternalAddresses are the externally-reachable IPs or hostnames of the Kubernetes nodes. The operator maps Garage pod N to ExternalAddresses\[N % len(ExternalAddresses)\], so the order should be stable. Must have at least one entry. |
 | `publicEndpoint.nodePort.labels` | map of string |  | Labels to add to the service. Operator-managed labels take precedence on conflict. |
-| `publicEndpoint.type` | string | required; enum: \["LoadBalancer", "NodePort", "ExternalIP", "Headless"\] | Type specifies how nodes are exposed to remote clusters for RPC |
+| `publicEndpoint.type` | string | required; enum: \["LoadBalancer", "NodePort"\] | Type specifies how nodes are exposed to remote clusters for RPC |
 | `resources` | object |  | Resources overrides compute resources for the Garage container. If not specified, inherits from GarageCluster. |
 | `resources.claims` | array of object |  | Claims lists the names of resources, defined in spec.resourceClaims, that are used by this container. This field depends on the DynamicResourceAllocation feature gate. This field is immutable. It can only be set for containers. |
 | `resources.claims[].name` | string | required | Name must match the name of one entry in pod.spec.resourceClaims of the Pod where this field is used. It makes that resource available inside a container. |
@@ -370,7 +359,7 @@ GarageNodeSpec defines the desired state of GarageNode. A GarageNode represents 
 
 - clusterRef.name is immutable after creation: `self.clusterRef.name == oldSelf.clusterRef.name`
 
-- clusterRef.namespace is immutable after creation: `!has(self.clusterRef.__namespace__) || !has(oldSelf.clusterRef.__namespace__) || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__`
+- clusterRef.namespace is immutable after creation: `has(self.clusterRef.__namespace__) == has(oldSelf.clusterRef.__namespace__) && (!has(self.clusterRef.__namespace__) || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__)`
 
 - backing is immutable after creation: `(has(self.backing) ? self.backing : 'StatefulSet') == (has(oldSelf.backing) ? oldSelf.backing : 'StatefulSet')`
 

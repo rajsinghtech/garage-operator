@@ -106,7 +106,7 @@ func garageClusterWithScaleReplicas(current *GarageCluster, requestedVersion str
 			return nil, fmt.Errorf("v1beta2 Scale is available only for the Auto default storage group; gateway-only clusters must change spec.gateway.replicas directly")
 		}
 		if current.EffectiveStorageLayoutPolicy() == layoutPolicyManual {
-			return nil, fmt.Errorf("scale is unsupported when spec.storage.layoutPolicy is Manual because ordinary GarageNodes are individually owned")
+			return nil, fmt.Errorf("scale is unsupported when spec.storage.defaultGroupLayoutPolicy is Manual because ordinary GarageNodes are individually owned")
 		}
 		candidate.Spec.Storage.Replicas = replicas
 	case "v1beta1":
