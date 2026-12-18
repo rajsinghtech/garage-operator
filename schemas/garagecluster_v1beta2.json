@@ -3640,6 +3640,14 @@
                 }
               ]
             },
+            "layoutPolicy": {
+              "description": "LayoutPolicy is the deprecated v0.9.x name of DefaultGroupLayoutPolicy.\nIt is retained, deprecated, so that objects and manifests written before\nv0.10.0 keep their storage default-group policy across the upgrade\ninstead of being pruned by the CRD schema. It is honored only when\nDefaultGroupLayoutPolicy is empty; setting both to different values is\nrejected. Use DefaultGroupLayoutPolicy for new manifests.\n\nDeprecated: use spec.storage.defaultGroupLayoutPolicy.",
+              "enum": [
+                "Auto",
+                "Manual"
+              ],
+              "type": "string"
+            },
             "metadata": {
               "description": "Metadata configures Garage node identity + index DB storage for the\ndefault StatefulSet/PVC group. It may be omitted together with data when\nreplicas is 0 and only Manual GarageNodes or node-local pools are used.",
               "properties": {
@@ -5325,7 +5333,7 @@
         },
         {
           "message": "spec.storage.defaultGroupLayoutPolicy transition from Manual to Auto is not supported (one-way only)",
-          "rule": "!(has(oldSelf.storage) && ((has(oldSelf.storage.defaultGroupLayoutPolicy) ? oldSelf.storage.defaultGroupLayoutPolicy : (has(oldSelf.layoutPolicy) ? oldSelf.layoutPolicy : 'Auto')) == 'Manual')) || (has(self.storage) && ((has(self.storage.defaultGroupLayoutPolicy) ? self.storage.defaultGroupLayoutPolicy : (has(self.layoutPolicy) ? self.layoutPolicy : 'Auto')) == 'Manual'))"
+          "rule": "!(has(oldSelf.storage) && ((has(oldSelf.storage.defaultGroupLayoutPolicy) ? oldSelf.storage.defaultGroupLayoutPolicy : (has(oldSelf.storage.layoutPolicy) ? oldSelf.storage.layoutPolicy : (has(oldSelf.layoutPolicy) ? oldSelf.layoutPolicy : 'Auto'))) == 'Manual')) || (has(self.storage) && ((has(self.storage.defaultGroupLayoutPolicy) ? self.storage.defaultGroupLayoutPolicy : (has(self.storage.layoutPolicy) ? self.storage.layoutPolicy : (has(self.layoutPolicy) ? self.layoutPolicy : 'Auto'))) == 'Manual'))"
         },
         {
           "message": "spec.role is immutable after creation",

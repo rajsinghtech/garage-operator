@@ -21,6 +21,18 @@ import (
 	v1beta2 "github.com/rajsinghtech/garage-operator/api/v1beta2"
 )
 
+// effectiveStorageGroupLayoutPolicy returns the hub's storage default-group
+// policy, falling back to the deprecated v0.9.x spec.storage.layoutPolicy alias.
+func effectiveStorageGroupLayoutPolicy(src *v1beta2.GarageCluster) string {
+	if src.Spec.Storage == nil {
+		return ""
+	}
+	if src.Spec.Storage.DefaultGroupLayoutPolicy != "" {
+		return src.Spec.Storage.DefaultGroupLayoutPolicy
+	}
+	return src.Spec.Storage.LayoutPolicy //nolint:staticcheck // deprecated v0.9.x alias, honored for compatibility
+}
+
 // v1beta2AnnotationGatewayTierPresent is added to a v1beta1 view of a
 // v1beta2 CR when the v1beta2 CR has BOTH spec.storage AND spec.gateway set —
 // the v1beta1 shape cannot represent both tiers in one CR, so the gateway tier
@@ -370,7 +382,7 @@ func (dst *GarageCluster) ConvertFrom(srcRaw conversion.Hub) error {
 		dst.Spec.Replicas = src.Spec.Storage.Replicas
 		dst.Spec.Storage = StorageConfig{
 			RPCPublicAddr:                src.Spec.Storage.RPCPublicAddr,
-			LayoutPolicy:                 src.Spec.Storage.DefaultGroupLayoutPolicy,
+			LayoutPolicy:                 effectiveStorageGroupLayoutPolicy(src),
 			MetadataSnapshotsDir:         src.Spec.Storage.MetadataSnapshotsDir,
 			MetadataAutoSnapshotInterval: src.Spec.Storage.MetadataAutoSnapshotInterval,
 			MetadataFsync:                src.Spec.Storage.MetadataFsync,
@@ -414,7 +426,7 @@ func (dst *GarageCluster) ConvertFrom(srcRaw conversion.Hub) error {
 		dst.Spec.Replicas = src.Spec.Storage.Replicas
 		dst.Spec.Storage = StorageConfig{
 			RPCPublicAddr:                src.Spec.Storage.RPCPublicAddr,
-			LayoutPolicy:                 src.Spec.Storage.DefaultGroupLayoutPolicy,
+			LayoutPolicy:                 effectiveStorageGroupLayoutPolicy(src),
 			MetadataSnapshotsDir:         src.Spec.Storage.MetadataSnapshotsDir,
 			MetadataAutoSnapshotInterval: src.Spec.Storage.MetadataAutoSnapshotInterval,
 			MetadataFsync:                src.Spec.Storage.MetadataFsync,

@@ -34,6 +34,10 @@ func (g *GarageCluster) EffectiveStorageLayoutPolicy() string {
 	if g.Spec.Storage != nil && g.Spec.Storage.DefaultGroupLayoutPolicy != "" {
 		return g.Spec.Storage.DefaultGroupLayoutPolicy
 	}
+	// Deprecated v0.9.x alias, kept so pre-v0.10.0 objects retain their policy.
+	if g.Spec.Storage != nil && g.Spec.Storage.LayoutPolicy != "" {
+		return g.Spec.Storage.LayoutPolicy
+	}
 	return g.Spec.LayoutPolicy
 }
 

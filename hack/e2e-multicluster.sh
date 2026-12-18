@@ -2936,7 +2936,7 @@ spec:
     factor: 2
     consistencyMode: consistent
   storage:
-    layoutPolicy: Manual
+    defaultGroupLayoutPolicy: Manual
     replicas: 0
     nodeLocalPools:
       - name: fresh

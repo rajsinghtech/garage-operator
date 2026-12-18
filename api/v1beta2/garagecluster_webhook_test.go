@@ -745,6 +745,8 @@ func TestEffectiveStorageLayoutPolicy(t *testing.T) {
 	}{
 		{"storage override wins", layoutPolicyAuto, &StorageSpec{DefaultGroupLayoutPolicy: layoutPolicyManual}, layoutPolicyManual},
 		{"storage unset -> cluster default", layoutPolicyAuto, &StorageSpec{}, layoutPolicyAuto},
+		{"deprecated storage.layoutPolicy alias honored", layoutPolicyAuto, &StorageSpec{LayoutPolicy: layoutPolicyManual}, layoutPolicyManual},
+		{"defaultGroupLayoutPolicy wins over alias", layoutPolicyAuto, &StorageSpec{DefaultGroupLayoutPolicy: layoutPolicyManual, LayoutPolicy: layoutPolicyAuto}, layoutPolicyManual},
 		{"no storage tier -> cluster default", layoutPolicyManual, nil, layoutPolicyManual},
 	}
 	for _, tc := range cases {

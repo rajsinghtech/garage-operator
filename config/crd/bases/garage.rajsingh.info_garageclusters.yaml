@@ -3959,6 +3959,20 @@ spec:
                     - message: container name is operator-reserved
                       rule: self.all(c, c.name != 'garage' && c.name != 'purge-cluster-layout'
                         && !c.name.startsWith('garage-operator-'))
+                  layoutPolicy:
+                    description: |-
+                      LayoutPolicy is the deprecated v0.9.x name of DefaultGroupLayoutPolicy.
+                      It is retained, deprecated, so that objects and manifests written before
+                      v0.10.0 keep their storage default-group policy across the upgrade
+                      instead of being pruned by the CRD schema. It is honored only when
+                      DefaultGroupLayoutPolicy is empty; setting both to different values is
+                      rejected. Use DefaultGroupLayoutPolicy for new manifests.
+
+                      Deprecated: use spec.storage.defaultGroupLayoutPolicy.
+                    enum:
+                    - Auto
+                    - Manual
+                    type: string
                   metadata:
                     description: |-
                       Metadata configures Garage node identity + index DB storage for the
@@ -5745,10 +5759,12 @@ spec:
             - message: spec.storage.defaultGroupLayoutPolicy transition from Manual
                 to Auto is not supported (one-way only)
               rule: '!(has(oldSelf.storage) && ((has(oldSelf.storage.defaultGroupLayoutPolicy)
-                ? oldSelf.storage.defaultGroupLayoutPolicy : (has(oldSelf.layoutPolicy)
-                ? oldSelf.layoutPolicy : ''Auto'')) == ''Manual'')) || (has(self.storage)
-                && ((has(self.storage.defaultGroupLayoutPolicy) ? self.storage.defaultGroupLayoutPolicy
-                : (has(self.layoutPolicy) ? self.layoutPolicy : ''Auto'')) == ''Manual''))'
+                ? oldSelf.storage.defaultGroupLayoutPolicy : (has(oldSelf.storage.layoutPolicy)
+                ? oldSelf.storage.layoutPolicy : (has(oldSelf.layoutPolicy) ? oldSelf.layoutPolicy
+                : ''Auto''))) == ''Manual'')) || (has(self.storage) && ((has(self.storage.defaultGroupLayoutPolicy)
+                ? self.storage.defaultGroupLayoutPolicy : (has(self.storage.layoutPolicy)
+                ? self.storage.layoutPolicy : (has(self.layoutPolicy) ? self.layoutPolicy
+                : ''Auto''))) == ''Manual''))'
             - message: spec.role is immutable after creation
               rule: '!has(oldSelf.role) || (has(self.role) && self.role == oldSelf.role)'
             - message: spec.role Storage requires spec.storage without spec.gateway

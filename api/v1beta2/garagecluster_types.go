@@ -81,7 +81,7 @@ const (
 // +kubebuilder:validation:XValidation:rule="has(self.storage) == has(oldSelf.storage)",message="spec.storage presence (layout ownership vs connectTo/edge mode) is immutable after creation"
 // +kubebuilder:validation:XValidation:rule="has(self.storage) || (has(self.gateway) == has(oldSelf.gateway))",message="edge-gateway versus management-handle mode is immutable after creation"
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.layoutPolicy) || oldSelf.layoutPolicy != 'Manual' || (has(self.layoutPolicy) && self.layoutPolicy == 'Manual')",message="layoutPolicy transition from Manual to Auto is not supported (one-way only)"
-// +kubebuilder:validation:XValidation:rule="!(has(oldSelf.storage) && ((has(oldSelf.storage.defaultGroupLayoutPolicy) ? oldSelf.storage.defaultGroupLayoutPolicy : (has(oldSelf.layoutPolicy) ? oldSelf.layoutPolicy : 'Auto')) == 'Manual')) || (has(self.storage) && ((has(self.storage.defaultGroupLayoutPolicy) ? self.storage.defaultGroupLayoutPolicy : (has(self.layoutPolicy) ? self.layoutPolicy : 'Auto')) == 'Manual'))",message="spec.storage.defaultGroupLayoutPolicy transition from Manual to Auto is not supported (one-way only)"
+// +kubebuilder:validation:XValidation:rule="!(has(oldSelf.storage) && ((has(oldSelf.storage.defaultGroupLayoutPolicy) ? oldSelf.storage.defaultGroupLayoutPolicy : (has(oldSelf.storage.layoutPolicy) ? oldSelf.storage.layoutPolicy : (has(oldSelf.layoutPolicy) ? oldSelf.layoutPolicy : 'Auto'))) == 'Manual')) || (has(self.storage) && ((has(self.storage.defaultGroupLayoutPolicy) ? self.storage.defaultGroupLayoutPolicy : (has(self.storage.layoutPolicy) ? self.storage.layoutPolicy : (has(self.layoutPolicy) ? self.layoutPolicy : 'Auto'))) == 'Manual'))",message="spec.storage.defaultGroupLayoutPolicy transition from Manual to Auto is not supported (one-way only)"
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.role) || (has(self.role) && self.role == oldSelf.role)",message="spec.role is immutable after creation"
 // +kubebuilder:validation:XValidation:rule="!has(self.role) || self.role != 'Storage' || (has(self.storage) && !has(self.gateway) && !has(self.connectTo))",message="spec.role Storage requires spec.storage without spec.gateway or spec.connectTo"
 // +kubebuilder:validation:XValidation:rule="!has(self.role) || self.role != 'Unified' || (has(self.storage) && has(self.gateway) && !has(self.connectTo))",message="spec.role Unified requires spec.storage and spec.gateway without spec.connectTo"
@@ -364,6 +364,18 @@ type StorageSpec struct {
 	// +kubebuilder:validation:Enum=Auto;Manual
 	// +optional
 	DefaultGroupLayoutPolicy string `json:"defaultGroupLayoutPolicy,omitempty"`
+
+	// LayoutPolicy is the deprecated v0.9.x name of DefaultGroupLayoutPolicy.
+	// It is retained, deprecated, so that objects and manifests written before
+	// v0.10.0 keep their storage default-group policy across the upgrade
+	// instead of being pruned by the CRD schema. It is honored only when
+	// DefaultGroupLayoutPolicy is empty; setting both to different values is
+	// rejected. Use DefaultGroupLayoutPolicy for new manifests.
+	//
+	// Deprecated: use spec.storage.defaultGroupLayoutPolicy.
+	// +kubebuilder:validation:Enum=Auto;Manual
+	// +optional
+	LayoutPolicy string `json:"layoutPolicy,omitempty"`
 
 	// NodeLocalPools adds named node-local storage member sets.
 	//

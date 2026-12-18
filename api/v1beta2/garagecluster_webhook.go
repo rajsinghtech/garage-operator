@@ -2485,6 +2485,10 @@ func (r *GarageCluster) validateZoneFrom() (admission.Warnings, error) {
 
 func (r *GarageCluster) validateStorageTier() error {
 	st := r.Spec.Storage
+	if st != nil && st.LayoutPolicy != "" && st.DefaultGroupLayoutPolicy != "" &&
+		st.LayoutPolicy != st.DefaultGroupLayoutPolicy {
+		return fmt.Errorf("spec.storage.layoutPolicy (%s) is the deprecated alias of spec.storage.defaultGroupLayoutPolicy (%s); they must not disagree", st.LayoutPolicy, st.DefaultGroupLayoutPolicy)
+	}
 	if st.Replicas > 0 && st.Metadata == nil {
 		return fmt.Errorf("spec.storage.metadata: required when spec.storage.replicas is greater than 0")
 	}
