@@ -371,7 +371,7 @@ GarageClusterSpec defines the desired state of a GarageCluster. A cluster has tw
 | `replication.factor` | integer | required; default: 3; min: 1; max: 7 | Factor is the replication factor (1, 2, 3, 5, 7, etc.) |
 | `replication.zoneRedundancyMinZones` | integer | min: 1; max: 7 | ZoneRedundancyMinZones is the minimum number of zones required. |
 | `replication.zoneRedundancyMode` | string | enum: \["Maximum", "AtLeast"\] | ZoneRedundancyMode controls how data is distributed across zones. |
-| `role` | string | enum: \["Storage", "Unified", "EdgeGateway", "ManagementHandle"\] | Role explicitly declares the cluster topology shape (Storage, Unified, EdgeGateway, or ManagementHandle). When omitted on create, the mutating webhook defaults it from which of spec.storage, spec.gateway, and spec.connectTo are set. Immutable once set. |
+| `role` | string | enum: \["Storage", "Unified", "EdgeGateway", "ManagementHandle"\] | Role explicitly declares the cluster topology shape (Storage, Unified, EdgeGateway, or ManagementHandle). When omitted on create, the mutating webhook defaults it from which of spec.storage, spec.gateway, and spec.connectTo are set. Once set it may only change between Storage and Unified, which is how a storage cluster adds or removes spec.gateway. EdgeGateway and ManagementHandle are immutable, and spec.role cannot be cleared once set. |
 | `s3Api` | object |  | S3API configures the S3-compatible API endpoint |
 | `s3Api.bindAddress` | string |  | BindAddress is a custom wildcard TCP bind address for the S3 API. |
 | `s3Api.bindPort` | integer | default: 3900; format: "int32"; min: 1; max: 65535 | BindPort is the port to bind for S3 API. |
@@ -754,7 +754,7 @@ GarageClusterSpec defines the desired state of a GarageCluster. A cluster has tw
 
 - spec.storage.defaultGroupLayoutPolicy transition from Manual to Auto is not supported (one-way only): `!(has(oldSelf.storage) && ((has(oldSelf.storage.defaultGroupLayoutPolicy) ? oldSelf.storage.defaultGroupLayoutPolicy : (has(oldSelf.storage.layoutPolicy) ? oldSelf.storage.layoutPolicy : (has(oldSelf.layoutPolicy) ? oldSelf.layoutPolicy : 'Auto'))) == 'Manual')) || (has(self.storage) && ((has(self.storage.defaultGroupLayoutPolicy) ? self.storage.defaultGroupLayoutPolicy : (has(self.storage.layoutPolicy) ? self.storage.layoutPolicy : (has(self.layoutPolicy) ? self.layoutPolicy : 'Auto'))) == 'Manual'))`
 
-- spec.role is immutable after creation: `!has(oldSelf.role) || (has(self.role) && self.role == oldSelf.role)`
+- spec.role may only change between Storage and Unified (adding or removing spec.gateway); EdgeGateway and ManagementHandle are immutable, and spec.role cannot be cleared once set: `!has(oldSelf.role) || size(oldSelf.role) == 0 || (has(self.role) && (self.role == oldSelf.role || (oldSelf.role == 'Storage' && self.role == 'Unified') || (oldSelf.role == 'Unified' && self.role == 'Storage')))`
 
 - spec.role Storage requires spec.storage without spec.gateway or spec.connectTo: `!has(self.role) || self.role != 'Storage' || (has(self.storage) && !has(self.gateway) && !has(self.connectTo))`
 

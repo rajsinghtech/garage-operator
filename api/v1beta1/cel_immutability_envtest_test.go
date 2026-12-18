@@ -343,7 +343,7 @@ func TestCELIdentityImmutabilityWithoutWebhooks(t *testing.T) {
 			t.Fatalf("expected handle->edge switch rejected, got %v", err)
 		}
 
-		// Explicit spec.role must match tier shape and is immutable once set.
+		// Explicit spec.role must match tier shape.
 		badRole := &v1beta2.GarageCluster{
 			ObjectMeta: metav1.ObjectMeta{Name: "cel-bad-role", Namespace: ns},
 			Spec: v1beta2.GarageClusterSpec{
@@ -355,21 +355,95 @@ func TestCELIdentityImmutabilityWithoutWebhooks(t *testing.T) {
 			t.Fatalf("expected mismatched spec.role rejected, got %v", err)
 		}
 
-		roled := &v1beta2.GarageCluster{
-			ObjectMeta: metav1.ObjectMeta{Name: "cel-roled-storage", Namespace: ns},
-			Spec: v1beta2.GarageClusterSpec{
-				Role:    v1beta2.ClusterRoleStorage,
-				Storage: &v1beta2.StorageSpec{Replicas: 1},
-			},
+		storageSpec := func() v1beta2.GarageClusterSpec {
+			return v1beta2.GarageClusterSpec{Role: v1beta2.ClusterRoleStorage, Storage: &v1beta2.StorageSpec{Replicas: 1}}
 		}
-		if err := k8sClient.Create(ctx, roled); err != nil {
-			t.Fatalf("create roled storage cluster: %v", err)
+		unifiedSpec := func() v1beta2.GarageClusterSpec {
+			return v1beta2.GarageClusterSpec{Role: v1beta2.ClusterRoleUnified, Storage: &v1beta2.StorageSpec{Replicas: 1}, Gateway: &v1beta2.GatewaySpec{Replicas: 1}}
 		}
-		changeRole := roled.DeepCopy()
-		changeRole.Spec.Role = v1beta2.ClusterRoleUnified
-		changeRole.Spec.Gateway = &v1beta2.GatewaySpec{Replicas: 1}
-		if err := k8sClient.Update(ctx, changeRole); err == nil || !strings.Contains(err.Error(), "spec.role is immutable") {
-			t.Fatalf("expected spec.role change rejected, got %v", err)
+		edgeSpec := func() v1beta2.GarageClusterSpec {
+			return v1beta2.GarageClusterSpec{
+				Role:      v1beta2.ClusterRoleEdgeGateway,
+				Gateway:   &v1beta2.GatewaySpec{Replicas: 1},
+				ConnectTo: &v1beta2.ConnectToConfig{AdminAPIEndpoint: "http://remote:3903"},
+			}
+		}
+		handleSpec := func() v1beta2.GarageClusterSpec {
+			return v1beta2.GarageClusterSpec{
+				Role:      v1beta2.ClusterRoleManagementHandle,
+				ConnectTo: &v1beta2.ConnectToConfig{AdminAPIEndpoint: "http://remote:3903"},
+			}
+		}
+		create := func(name string, spec v1beta2.GarageClusterSpec) *v1beta2.GarageCluster {
+			c := &v1beta2.GarageCluster{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}, Spec: spec}
+			if err := k8sClient.Create(ctx, c); err != nil {
+				t.Fatalf("create %s: %v", name, err)
+			}
+			return c
+		}
+
+		// Storage -> Unified: adding spec.gateway and updating spec.role is allowed.
+		roled := create("cel-roled-storage", storageSpec())
+		toUnified := roled.DeepCopy()
+		toUnified.Spec = unifiedSpec()
+		if err := k8sClient.Update(ctx, toUnified); err != nil {
+			t.Fatalf("expected Storage -> Unified allowed, got %v", err)
+		}
+		// Unified -> Storage: removing spec.gateway and updating spec.role is allowed.
+		toStorage := toUnified.DeepCopy()
+		toStorage.Spec = storageSpec()
+		if err := k8sClient.Update(ctx, toStorage); err != nil {
+			t.Fatalf("expected Unified -> Storage allowed, got %v", err)
+		}
+
+		const roleRule = "spec.role may only change between Storage and Unified"
+		for _, tc := range []struct {
+			name     string
+			from, to func() v1beta2.GarageClusterSpec
+		}{
+			{"storage-to-edge", storageSpec, edgeSpec},
+			{"storage-to-handle", storageSpec, handleSpec},
+			{"unified-to-edge", unifiedSpec, edgeSpec},
+			{"unified-to-handle", unifiedSpec, handleSpec},
+			{"edge-to-storage", edgeSpec, storageSpec},
+			{"edge-to-unified", edgeSpec, unifiedSpec},
+			{"edge-to-handle", edgeSpec, handleSpec},
+			{"handle-to-storage", handleSpec, storageSpec},
+			{"handle-to-unified", handleSpec, unifiedSpec},
+			{"handle-to-edge", handleSpec, edgeSpec},
+		} {
+			c := create("cel-role-"+tc.name, tc.from())
+			changed := c.DeepCopy()
+			changed.Spec = tc.to()
+			if err := k8sClient.Update(ctx, changed); err == nil || !strings.Contains(err.Error(), roleRule) {
+				t.Errorf("%s: expected spec.role transition rejected by CEL, got %v", tc.name, err)
+			}
+		}
+		for _, tc := range []struct {
+			name string
+			from func() v1beta2.GarageClusterSpec
+		}{
+			{"storage", storageSpec},
+			{"unified", unifiedSpec},
+			{"edge", edgeSpec},
+			{"handle", handleSpec},
+		} {
+			c := create("cel-role-clear-"+tc.name, tc.from())
+			cleared := c.DeepCopy()
+			cleared.Spec.Role = ""
+			if err := k8sClient.Update(ctx, cleared); err == nil || !strings.Contains(err.Error(), roleRule) {
+				t.Errorf("clearing spec.role on %s: expected rejected by CEL, got %v", tc.name, err)
+			}
+		}
+
+		// A legacy object stored without spec.role may get one.
+		legacy := storageSpec()
+		legacy.Role = ""
+		legacyObj := create("cel-role-legacy", legacy)
+		setRole := legacyObj.DeepCopy()
+		setRole.Spec.Role = v1beta2.ClusterRoleStorage
+		if err := k8sClient.Update(ctx, setRole); err != nil {
+			t.Fatalf("expected setting spec.role on a legacy object allowed, got %v", err)
 		}
 	})
 

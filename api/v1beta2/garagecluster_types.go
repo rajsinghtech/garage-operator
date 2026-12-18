@@ -82,7 +82,7 @@ const (
 // +kubebuilder:validation:XValidation:rule="has(self.storage) || (has(self.gateway) == has(oldSelf.gateway))",message="edge-gateway versus management-handle mode is immutable after creation"
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.layoutPolicy) || oldSelf.layoutPolicy != 'Manual' || (has(self.layoutPolicy) && self.layoutPolicy == 'Manual')",message="layoutPolicy transition from Manual to Auto is not supported (one-way only)"
 // +kubebuilder:validation:XValidation:rule="!(has(oldSelf.storage) && ((has(oldSelf.storage.defaultGroupLayoutPolicy) ? oldSelf.storage.defaultGroupLayoutPolicy : (has(oldSelf.storage.layoutPolicy) ? oldSelf.storage.layoutPolicy : (has(oldSelf.layoutPolicy) ? oldSelf.layoutPolicy : 'Auto'))) == 'Manual')) || (has(self.storage) && ((has(self.storage.defaultGroupLayoutPolicy) ? self.storage.defaultGroupLayoutPolicy : (has(self.storage.layoutPolicy) ? self.storage.layoutPolicy : (has(self.layoutPolicy) ? self.layoutPolicy : 'Auto'))) == 'Manual'))",message="spec.storage.defaultGroupLayoutPolicy transition from Manual to Auto is not supported (one-way only)"
-// +kubebuilder:validation:XValidation:rule="!has(oldSelf.role) || (has(self.role) && self.role == oldSelf.role)",message="spec.role is immutable after creation"
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.role) || size(oldSelf.role) == 0 || (has(self.role) && (self.role == oldSelf.role || (oldSelf.role == 'Storage' && self.role == 'Unified') || (oldSelf.role == 'Unified' && self.role == 'Storage')))",message="spec.role may only change between Storage and Unified (adding or removing spec.gateway); EdgeGateway and ManagementHandle are immutable, and spec.role cannot be cleared once set"
 // +kubebuilder:validation:XValidation:rule="!has(self.role) || self.role != 'Storage' || (has(self.storage) && !has(self.gateway) && !has(self.connectTo))",message="spec.role Storage requires spec.storage without spec.gateway or spec.connectTo"
 // +kubebuilder:validation:XValidation:rule="!has(self.role) || self.role != 'Unified' || (has(self.storage) && has(self.gateway) && !has(self.connectTo))",message="spec.role Unified requires spec.storage and spec.gateway without spec.connectTo"
 // +kubebuilder:validation:XValidation:rule="!has(self.role) || self.role != 'EdgeGateway' || (!has(self.storage) && has(self.gateway) && has(self.connectTo))",message="spec.role EdgeGateway requires spec.gateway and spec.connectTo without spec.storage"
@@ -91,7 +91,10 @@ type GarageClusterSpec struct {
 	// Role explicitly declares the cluster topology shape (Storage, Unified,
 	// EdgeGateway, or ManagementHandle). When omitted on create, the mutating
 	// webhook defaults it from which of spec.storage, spec.gateway, and
-	// spec.connectTo are set. Immutable once set.
+	// spec.connectTo are set. Once set it may only change between Storage and
+	// Unified, which is how a storage cluster adds or removes spec.gateway.
+	// EdgeGateway and ManagementHandle are immutable, and spec.role cannot be
+	// cleared once set.
 	// +kubebuilder:validation:Enum=Storage;Unified;EdgeGateway;ManagementHandle
 	// +optional
 	Role ClusterRole `json:"role,omitempty"`

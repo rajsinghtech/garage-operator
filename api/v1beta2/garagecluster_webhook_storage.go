@@ -113,7 +113,10 @@ func (r *GarageCluster) validateTiers() error {
 			return fmt.Errorf("spec.role %q is invalid; must be one of Storage, Unified, EdgeGateway, ManagementHandle", r.Spec.Role)
 		}
 		if r.Spec.Role != inferred {
-			return fmt.Errorf("spec.role %q does not match the configured tiers (implied role: %s)", r.Spec.Role, inferred)
+			if inferred == "" {
+				return fmt.Errorf("spec.role %q does not match the configured tiers", r.Spec.Role)
+			}
+			return fmt.Errorf("spec.role %q does not match the configured tiers (inferred %q); set spec.role to %s to match", r.Spec.Role, inferred, inferred)
 		}
 	}
 

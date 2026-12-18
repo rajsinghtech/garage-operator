@@ -1999,7 +1999,7 @@ func TestGarageClusterRoleDefaultingValidationAndImmutability(t *testing.T) {
 		})
 	}
 
-	// Immutability check: Storage -> Unified rejected on update
+	// Storage -> Unified is allowed when spec.gateway is added and spec.role follows.
 	old := &GarageCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "role-imm", Namespace: "default"},
 		Spec: GarageClusterSpec{
@@ -2014,7 +2014,64 @@ func TestGarageClusterRoleDefaultingValidationAndImmutability(t *testing.T) {
 	upd := old.DeepCopy()
 	upd.Spec.Role = ClusterRoleUnified
 	upd.Spec.Gateway = &GatewaySpec{Replicas: 1}
-	if _, err := validator.ValidateUpdate(ctx, old, upd); err == nil || !strings.Contains(err.Error(), "spec.role is immutable") {
-		t.Fatalf("expected spec.role immutability error, got %v", err)
+	if _, err := validator.ValidateUpdate(ctx, old, upd); err != nil {
+		t.Fatalf("expected Storage -> Unified with spec.gateway added to be allowed, got %v", err)
+	}
+
+	// Adding spec.gateway without updating spec.role must say which role to set.
+	stale := old.DeepCopy()
+	stale.Spec.Gateway = &GatewaySpec{Replicas: 1}
+	if _, err := validator.ValidateUpdate(ctx, old, stale); err == nil ||
+		!strings.Contains(err.Error(), `spec.role "Storage" does not match the configured tiers (inferred "Unified"); set spec.role to Unified to match`) {
+		t.Fatalf("expected role/tier mismatch naming the inferred role, got %v", err)
+	}
+
+	// Unified -> Storage is allowed when spec.gateway is removed and spec.role follows.
+	unified := upd.DeepCopy()
+	if err := defaulter.Default(ctx, unified); err != nil {
+		t.Fatal(err)
+	}
+	backToStorage := unified.DeepCopy()
+	backToStorage.Spec.Role = ClusterRoleStorage
+	backToStorage.Spec.Gateway = nil
+	if _, err := validator.ValidateUpdate(ctx, unified, backToStorage); err != nil {
+		t.Fatalf("expected Unified -> Storage with spec.gateway removed to be allowed, got %v", err)
+	}
+}
+
+func TestGarageClusterRoleTransitionRule(t *testing.T) {
+	cases := []struct {
+		old, new ClusterRole
+		wantErr  string
+	}{
+		{old: "", new: ClusterRoleEdgeGateway},
+		{old: "", new: ClusterRoleManagementHandle},
+		{old: ClusterRoleStorage, new: ClusterRoleStorage},
+		{old: ClusterRoleEdgeGateway, new: ClusterRoleEdgeGateway},
+		{old: ClusterRoleStorage, new: ClusterRoleUnified},
+		{old: ClusterRoleUnified, new: ClusterRoleStorage},
+		{old: ClusterRoleStorage, new: ClusterRoleEdgeGateway, wantErr: "may only change between Storage and Unified"},
+		{old: ClusterRoleStorage, new: ClusterRoleManagementHandle, wantErr: "may only change between Storage and Unified"},
+		{old: ClusterRoleUnified, new: ClusterRoleEdgeGateway, wantErr: "may only change between Storage and Unified"},
+		{old: ClusterRoleUnified, new: ClusterRoleManagementHandle, wantErr: "may only change between Storage and Unified"},
+		{old: ClusterRoleEdgeGateway, new: ClusterRoleStorage, wantErr: "may only change between Storage and Unified"},
+		{old: ClusterRoleEdgeGateway, new: ClusterRoleUnified, wantErr: "may only change between Storage and Unified"},
+		{old: ClusterRoleEdgeGateway, new: ClusterRoleManagementHandle, wantErr: "may only change between Storage and Unified"},
+		{old: ClusterRoleManagementHandle, new: ClusterRoleStorage, wantErr: "may only change between Storage and Unified"},
+		{old: ClusterRoleManagementHandle, new: ClusterRoleUnified, wantErr: "may only change between Storage and Unified"},
+		{old: ClusterRoleManagementHandle, new: ClusterRoleEdgeGateway, wantErr: "may only change between Storage and Unified"},
+		{old: ClusterRoleStorage, new: "", wantErr: "spec.role cannot be cleared once set"},
+		{old: ClusterRoleUnified, new: "", wantErr: "spec.role cannot be cleared once set"},
+		{old: ClusterRoleEdgeGateway, new: "", wantErr: "spec.role cannot be cleared once set"},
+		{old: ClusterRoleManagementHandle, new: "", wantErr: "spec.role cannot be cleared once set"},
+	}
+	for _, tc := range cases {
+		err := validateGarageClusterRoleUpdate(tc.old, tc.new)
+		switch {
+		case tc.wantErr == "" && err != nil:
+			t.Errorf("role %q -> %q: unexpected error %v", tc.old, tc.new, err)
+		case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+			t.Errorf("role %q -> %q: got %v, want error containing %q", tc.old, tc.new, err, tc.wantErr)
+		}
 	}
 }

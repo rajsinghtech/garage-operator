@@ -130,9 +130,27 @@ func garageClusterHasOnlyRetainedLegacyRPCSecretEnvironment(cluster *GarageClust
 	return seenRPCSecret
 }
 
+// validateGarageClusterRoleUpdate mirrors the spec.role CEL transition rule: a
+// legacy object without a role may get one, an unchanged role is fine, and
+// Storage <-> Unified may switch (adding or removing spec.gateway). EdgeGateway
+// and ManagementHandle cannot change, and a set role cannot be cleared.
+func validateGarageClusterRoleUpdate(oldRole, newRole ClusterRole) error {
+	if oldRole == "" || newRole == oldRole {
+		return nil
+	}
+	if (oldRole == ClusterRoleStorage && newRole == ClusterRoleUnified) ||
+		(oldRole == ClusterRoleUnified && newRole == ClusterRoleStorage) {
+		return nil
+	}
+	if newRole == "" {
+		return fmt.Errorf("spec.role cannot be cleared once set (%s)", oldRole)
+	}
+	return fmt.Errorf("spec.role may only change between Storage and Unified (%s -> %s is not supported; EdgeGateway and ManagementHandle are immutable)", oldRole, newRole)
+}
+
 func validateGarageLayoutOwnershipUpdate(oldCluster, newCluster *GarageCluster) error {
-	if oldCluster.Spec.Role != "" && newCluster.Spec.Role != oldCluster.Spec.Role {
-		return fmt.Errorf("spec.role is immutable after creation (%s -> %s)", oldCluster.Spec.Role, newCluster.Spec.Role)
+	if err := validateGarageClusterRoleUpdate(oldCluster.Spec.Role, newCluster.Spec.Role); err != nil {
+		return err
 	}
 	oldMode, oldTarget := garageLayoutOwnershipIdentity(oldCluster)
 	newMode, newTarget := garageLayoutOwnershipIdentity(newCluster)
