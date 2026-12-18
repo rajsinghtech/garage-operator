@@ -52,7 +52,7 @@ func TestUpdateKeyIfNeeded_DowngradesCreateBucket(t *testing.T) {
 	key := &garagev1beta1.GarageKey{Spec: garagev1beta1.GarageKeySpec{Permissions: &garagev1beta1.KeyPermissions{CreateBucket: false}}}
 	existing := &garage.Key{AccessKeyID: "GKkey", Permissions: garage.KeyPermissions{CreateBucket: true}}
 	r := &GarageKeyReconciler{}
-	if err := r.updateKeyIfNeeded(context.Background(), key, garage.NewClient(srv.URL, "tok"), existing); err != nil {
+	if _, err := r.updateKeyIfNeeded(context.Background(), key, garage.NewClient(srv.URL, "tok"), existing); err != nil {
 		t.Fatal(err)
 	}
 	if body.Allow != nil || body.Deny == nil || !body.Deny.CreateBucket {
@@ -94,7 +94,7 @@ func TestGetOrCreateKey_ImportDoesNotAdoptUnrelatedSameNameKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &GarageKeyReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(key).Build(), Scheme: scheme}
-	got, secret, err := r.getOrCreateKey(context.Background(), key, &garagev1beta2.GarageCluster{}, garage.NewClient(srv.URL, "tok"), key.Name)
+	got, secret, _, err := r.getOrCreateKey(context.Background(), key, &garagev1beta2.GarageCluster{}, garage.NewClient(srv.URL, "tok"), key.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +440,7 @@ func TestReconcileManagedBucketPermissions_ExactUnionDowngrade(t *testing.T) {
 	existing := &garage.Key{AccessKeyID: keyID, Buckets: []garage.KeyBucket{{
 		ID: bucketID, Permissions: garage.BucketKeyPerms{Read: true, Write: true, Owner: true},
 	}}}
-	if err := r.reconcileManagedBucketPermissions(context.Background(), key, garage.NewClient(srv.URL, "tok"), existing); err != nil {
+	if _, err := r.reconcileManagedBucketPermissions(context.Background(), key, garage.NewClient(srv.URL, "tok"), existing); err != nil {
 		t.Fatal(err)
 	}
 	if len(allows) != 0 {
@@ -491,7 +491,7 @@ func TestReconcileManagedBucketPermissions_RemovesPriorAllBucketsWithExplicitGra
 		{ID: explicitBucketID, Permissions: garage.BucketKeyPerms{Read: true}},
 		{ID: staleBucketID, Permissions: garage.BucketKeyPerms{Write: true}},
 	}}
-	if err := r.reconcileManagedBucketPermissions(context.Background(), key, garage.NewClient(srv.URL, "tok"), existing); err != nil {
+	if _, err := r.reconcileManagedBucketPermissions(context.Background(), key, garage.NewClient(srv.URL, "tok"), existing); err != nil {
 		t.Fatal(err)
 	}
 	if len(denies) != 1 || denies[0].BucketID != staleBucketID || !denies[0].Permissions.Write {
@@ -553,7 +553,7 @@ func TestReconcileManagedBucketPermissions_AllBucketsDefaultedEmptyPreservesScop
 	remote := &garage.Key{AccessKeyID: keyID}
 
 	// Establish the remote state from the original allBuckets declaration.
-	if err := r.reconcileManagedBucketPermissions(t.Context(), key, garageClient, remote); err != nil {
+	if _, err := r.reconcileManagedBucketPermissions(t.Context(), key, garageClient, remote); err != nil {
 		t.Fatalf("initial allBuckets reconcile: %v", err)
 	}
 	if len(allows) != 2 {
@@ -581,7 +581,7 @@ func TestReconcileManagedBucketPermissions_AllBucketsDefaultedEmptyPreservesScop
 		{ID: explicitBucketID, Permissions: garage.BucketKeyPerms{Read: true, Write: true}},
 		{ID: staleBucketID, Permissions: garage.BucketKeyPerms{Read: true, Write: true}},
 	}
-	if err := r.reconcileManagedBucketPermissions(t.Context(), migrated, garageClient, remote); err != nil {
+	if _, err := r.reconcileManagedBucketPermissions(t.Context(), migrated, garageClient, remote); err != nil {
 		t.Fatalf("scoped migration reconcile: %v", err)
 	}
 	if len(allows) != 0 {
@@ -640,7 +640,7 @@ func TestGetOrCreateKey_COSIAnnotationPinsExactID(t *testing.T) {
 				Status:     garagev1beta1.GarageKeyStatus{AccessKeyID: cosiID},
 			}
 			r := &GarageKeyReconciler{}
-			got, _, err := r.getOrCreateKey(context.Background(), key, &garagev1beta2.GarageCluster{}, garage.NewClient(srv.URL, "tok"), "same-name")
+			got, _, _, err := r.getOrCreateKey(context.Background(), key, &garagev1beta2.GarageCluster{}, garage.NewClient(srv.URL, "tok"), "same-name")
 			if tc.status == http.StatusNotFound {
 				if err == nil {
 					t.Fatal("missing annotated key unexpectedly fell back to name adoption")

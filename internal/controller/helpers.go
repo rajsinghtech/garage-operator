@@ -31,6 +31,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -1699,4 +1700,23 @@ func mergeServicePorts(existing, desired []corev1.ServicePort) []corev1.ServiceP
 		merged = append(merged, dp)
 	}
 	return merged
+}
+
+// persistedStatusKey keys the status snapshot a reconcile takes right after it
+// reads its object from the API server.
+type persistedStatusKey struct{}
+
+// withPersistedStatus remembers status, the status of the object as it was read
+// at the start of this reconcile, so later status helpers can skip a write that
+// would store exactly what the API server already has. Callers pass a deep copy.
+func withPersistedStatus(ctx context.Context, status any) context.Context {
+	return context.WithValue(ctx, persistedStatusKey{}, status)
+}
+
+// statusUnchangedSinceRead reports whether status equals the snapshot recorded
+// by withPersistedStatus. It is false when no snapshot is attached, so callers
+// outside a reconcile keep writing unconditionally.
+func statusUnchangedSinceRead[T any](ctx context.Context, status *T) bool {
+	persisted, ok := ctx.Value(persistedStatusKey{}).(*T)
+	return ok && persisted != nil && apiequality.Semantic.DeepEqual(persisted, status)
 }

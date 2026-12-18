@@ -69,17 +69,21 @@ func (r *GarageAdminTokenReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		}
 		return ctrl.Result{}, err
 	}
+	// The status as read from the API server. reconcileSecret fills
+	// status.tokenId/tokenDigest/secretRef in memory before the status helpers
+	// run, so they compare against this snapshot to skip no-op writes.
+	persistedStatus := token.Status.DeepCopy()
 	if token.DeletionTimestamp.IsZero() {
 		if err := garagev1beta1.ValidateClusterReference(token.Spec.ClusterRef, "spec.clusterRef"); err != nil {
-			return r.updateStatus(ctx, token, PhaseFailed, err)
+			return r.updateStatus(ctx, token, persistedStatus, PhaseFailed, err)
 		}
 		if token.Spec.ClusterRef.Namespace != "" && token.Spec.ClusterRef.Namespace != token.Namespace {
-			return r.updateStatus(ctx, token, PhaseFailed, fmt.Errorf(
+			return r.updateStatus(ctx, token, persistedStatus, PhaseFailed, fmt.Errorf(
 				"spec.clusterRef.namespace must match metadata.namespace: GarageAdminToken provisions namespace-local static bootstrap material",
 			))
 		}
 		if err := garagev1beta1.ValidateGarageAdminTokenMaterialSpec(token); err != nil {
-			return r.updateStatus(ctx, token, PhaseFailed, err)
+			return r.updateStatus(ctx, token, persistedStatus, PhaseFailed, err)
 		}
 	}
 
@@ -89,7 +93,7 @@ func (r *GarageAdminTokenReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		if controllerutil.ContainsFinalizer(token, garageAdminTokenFinalizer) {
 			if err := r.finalize(ctx, token); err != nil {
 				log.Error(err, "Failed to finalize admin token, will retry")
-				_, _ = r.updateStatus(ctx, token, PhaseDeleting, fmt.Errorf("finalization failed: %w", err))
+				_, _ = r.updateStatus(ctx, token, persistedStatus, PhaseDeleting, fmt.Errorf("finalization failed: %w", err))
 				return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 			}
 			controllerutil.RemoveFinalizer(token, garageAdminTokenFinalizer)
@@ -111,9 +115,9 @@ func (r *GarageAdminTokenReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		Namespace: clusterNamespace,
 	}, cluster); err != nil {
 		if errors.IsNotFound(err) {
-			return r.updateStatusWaiting(ctx, token, nil)
+			return r.updateStatusWaiting(ctx, token, persistedStatus, nil)
 		}
-		return r.updateStatus(ctx, token, PhaseFailed, fmt.Errorf("cluster not found: %w", err))
+		return r.updateStatus(ctx, token, persistedStatus, PhaseFailed, fmt.Errorf("cluster not found: %w", err))
 	}
 
 	// Add finalizer
@@ -133,12 +137,12 @@ func (r *GarageAdminTokenReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		// error text on the condition — it's the only place that distinction
 		// is visible to the user.
 		if isTransientConnectivityError(err) {
-			return r.updateStatusWaiting(ctx, token, err)
+			return r.updateStatusWaiting(ctx, token, persistedStatus, err)
 		}
-		return r.updateStatus(ctx, token, PhaseFailed, err)
+		return r.updateStatus(ctx, token, persistedStatus, PhaseFailed, err)
 	}
 
-	return r.updateStatus(ctx, token, PhaseReady, nil)
+	return r.updateStatus(ctx, token, persistedStatus, PhaseReady, nil)
 }
 
 func (r *GarageAdminTokenReconciler) reconcileSecret(ctx context.Context, token *garagev1beta1.GarageAdminToken, cluster *garagev1beta2.GarageCluster) error {
@@ -405,7 +409,7 @@ func validateGarageAdminTokenSecretDigest(token *garagev1beta1.GarageAdminToken,
 // condition message (see waitingForClusterMessage) so a permanent
 // misconfiguration (e.g. an unresolvable cluster-domain) is visible on the CR
 // itself rather than only in operator debug logs.
-func (r *GarageAdminTokenReconciler) updateStatusWaiting(ctx context.Context, token *garagev1beta1.GarageAdminToken, cause error) (ctrl.Result, error) {
+func (r *GarageAdminTokenReconciler) updateStatusWaiting(ctx context.Context, token *garagev1beta1.GarageAdminToken, persisted *garagev1beta1.GarageAdminTokenStatus, cause error) (ctrl.Result, error) {
 	token.Status.Phase = PhasePending
 	meta.SetStatusCondition(&token.Status.Conditions, metav1.Condition{
 		Type:               PhaseReady,
@@ -414,13 +418,18 @@ func (r *GarageAdminTokenReconciler) updateStatusWaiting(ctx context.Context, to
 		Message:            waitingForClusterMessage(cause),
 		ObservedGeneration: token.Generation,
 	})
-	if statusErr := r.Status().Update(ctx, token); statusErr != nil {
-		return ctrl.Result{}, statusErr
+	// Skip the write when nothing changed: the primary watch is unfiltered, so
+	// a no-op status write would still bump resourceVersion, wake this
+	// controller again and defeat the RequeueAfter pacing below.
+	if !equality.Semantic.DeepEqual(persisted, &token.Status) {
+		if statusErr := r.Status().Update(ctx, token); statusErr != nil {
+			return ctrl.Result{}, statusErr
+		}
 	}
 	return ctrl.Result{RequeueAfter: RequeueAfterUnhealthy}, nil
 }
 
-func (r *GarageAdminTokenReconciler) updateStatus(ctx context.Context, token *garagev1beta1.GarageAdminToken, phase string, err error) (ctrl.Result, error) {
+func (r *GarageAdminTokenReconciler) updateStatus(ctx context.Context, token *garagev1beta1.GarageAdminToken, persisted *garagev1beta1.GarageAdminTokenStatus, phase string, err error) (ctrl.Result, error) {
 	token.Status.Phase = phase
 	token.Status.ObservedGeneration = token.Generation
 
@@ -445,8 +454,12 @@ func (r *GarageAdminTokenReconciler) updateStatus(ctx context.Context, token *ga
 		ObservedGeneration: token.Generation,
 	})
 
-	if statusErr := r.Status().Update(ctx, token); statusErr != nil {
-		return ctrl.Result{}, statusErr
+	// See updateStatusWaiting: an unchanged status is not rewritten, so the
+	// unfiltered watch does not re-enter Reconcile on our own write.
+	if !equality.Semantic.DeepEqual(persisted, &token.Status) {
+		if statusErr := r.Status().Update(ctx, token); statusErr != nil {
+			return ctrl.Result{}, statusErr
+		}
 	}
 
 	if err != nil {

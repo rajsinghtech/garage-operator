@@ -52,7 +52,7 @@ func TestUpdateKeyIfNeeded_NeverExpiresIsIdempotent(t *testing.T) {
 			}
 			existing := &garage.Key{AccessKeyID: "GKkey", Name: "k", Expiration: tc.expiration}
 			r := &GarageKeyReconciler{}
-			if err := r.updateKeyIfNeeded(context.Background(), key, garage.NewClient(srv.URL, "tok"), existing); err != nil {
+			if _, err := r.updateKeyIfNeeded(context.Background(), key, garage.NewClient(srv.URL, "tok"), existing); err != nil {
 				t.Fatal(err)
 			}
 			if got := calls.Load() > 0; got != tc.wantUpdate {
@@ -87,7 +87,7 @@ func TestUpdateStatusFromGarage_ReportsGarageObservedExpiry(t *testing.T) {
 	defer srv.Close()
 
 	r := &GarageKeyReconciler{Client: fc, Scheme: s}
-	if _, err := r.updateStatusFromGarage(context.Background(), key, garage.NewClient(srv.URL, "tok")); err != nil {
+	if _, err := r.updateStatusFromGarage(context.Background(), key, garage.NewClient(srv.URL, "tok"), nil); err != nil {
 		t.Fatal(err)
 	}
 	fresh := &garagev1beta1.GarageKey{}
