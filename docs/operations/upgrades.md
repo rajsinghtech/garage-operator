@@ -126,7 +126,7 @@ Running clusters keep running: `v1beta2` is the `GarageCluster` storage version,
 - `spec.storage.layoutPolicy`. It is kept as a deprecated alias of `spec.storage.defaultGroupLayoutPolicy`, so stored `Manual` policies survive the upgrade. Rename it in manifests when convenient.
 - Removed fields that never had an effect: `GarageAdminToken` `spec.name`, `spec.expiresAt`, `spec.neverExpires` (delete `neverExpires: true` from older samples), `security.tls`, `layoutManagement.minNodesHealthy`, `discovery.consul.caCert`, `publicEndpoint` `ExternalIP`/`Headless` and `externalIP`, `clusterRef.kubeConfigSecretRef`, and `GarageReferenceGrant` `kind: GarageAdminToken`. `GarageKey.spec.neverExpires` is unchanged.
 
-`spec.role` is new and optional; the webhook defaults it. The `garageclusters` CRD shrank by about 61% and now fits under the 262,144-byte `kubectl apply` annotation limit. Before-and-after YAML is in the [migration guide](https://github.com/rajsinghtech/garage-operator/blob/main/MIGRATION.md#upgrading-from-v09x-to-v0100).
+`spec.role` is new and optional; the webhook defaults it. It may switch between `Storage` and `Unified` when `spec.gateway` is added or removed (set `spec.role` in the same update), while `EdgeGateway` and `ManagementHandle` are immutable. The `garageclusters` CRD shrank by about 61% and now fits under the 262,144-byte `kubectl apply` annotation limit. Before-and-after YAML is in the [migration guide](https://github.com/rajsinghtech/garage-operator/blob/main/MIGRATION.md#upgrading-from-v09x-to-v0100).
 
 ## v1beta1 to v1beta2
 

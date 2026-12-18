@@ -11,7 +11,7 @@ Start with the workload and identity shape you actually need. `GarageCluster` ac
 
 `storage` and `connectTo` are mutually exclusive. Federation of independently managed storage sites uses `remoteClusters`, not `connectTo`.
 
-Since `v0.10.0`, `spec.role` names the shape. It is optional: the mutating webhook sets it from the fields you configure, on create and on update. Once set it is immutable, and admission rejects a `role` that doesn't match the configured fields, so an existing cluster can't be changed from one shape to another; create a new `GarageCluster` instead. You can set it explicitly so a manifest records its intended shape.
+Since `v0.10.0`, `spec.role` names the shape. It is optional: the mutating webhook sets it from the fields you configure, on create and on update. Admission rejects a `role` that doesn't match the configured fields. Once set, it may still change between `Storage` and `Unified`: when you add or remove `spec.gateway` on an existing storage cluster, set `spec.role` to the new shape in the same update. `EdgeGateway` and `ManagementHandle` are immutable, and a role can't be cleared once set, so moving to or from those shapes means creating a new `GarageCluster`. You can set it explicitly so a manifest records its intended shape.
 
 ## Storage-only
 

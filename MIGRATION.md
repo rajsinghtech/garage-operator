@@ -26,7 +26,7 @@ below fail on their next apply until you update them.
 | --- | --- |
 | `GarageCluster` `v1beta1` is no longer served | Change `apiVersion: garage.rajsingh.info/v1beta1` to `v1beta2` in `GarageCluster` manifests and rewrite flat fields as tiers |
 | `spec.storage.layoutPolicy` renamed to `spec.storage.defaultGroupLayoutPolicy` | Optional in `v0.10.0` (the old name is kept as a deprecated alias); rename it in your manifests |
-| New `spec.role` on `GarageCluster` | Nothing. It is optional, defaulted by the webhook, and immutable once set |
+| New `spec.role` on `GarageCluster` | Nothing. It is optional and defaulted by the webhook. It may switch between `Storage` and `Unified`; `EdgeGateway` and `ManagementHandle` are immutable |
 | Dead, no-op, and always-rejected fields removed | Delete them from manifests; none of them ever had an effect |
 | `garageclusters` CRD is ~61% smaller | Nothing. `kubectl apply` now works on the CRD itself |
 | `GarageBucket` `v1alpha1` is no longer served | See [GarageBucket `v1alpha1` deprecation](#garagebucket-v1alpha1-deprecation-not-served-since-v0100) |
@@ -142,13 +142,25 @@ topology shape:
 
 You don't need to set it. The mutating webhook fills it in from the tiers on
 create and update, so existing clusters get their role on their next update.
-Once set, it is immutable: admission rejects changing it, and it must match
-the configured tiers. Because of that, once a cluster has a role, an update
-that would change its shape is rejected too, for example adding
-`spec.gateway` to a `Storage` cluster or removing it from a `Unified` one.
-To change a cluster's shape, create a new `GarageCluster`. Setting `role`
-explicitly is useful as documentation in GitOps, because a manifest that
-declares the wrong role is rejected.
+A `role` must match the configured tiers; admission rejects a mismatch and
+names the role that fits.
+
+Once set, `spec.role` may still change between `Storage` and `Unified`. That
+is how an existing storage cluster adds `spec.gateway` to become unified, or
+removes it to go back to storage-only. When you add or remove `spec.gateway`
+on a cluster that has a role, set `spec.role` to the new shape in the same
+update (`Unified` when adding the gateway, `Storage` when removing it). If
+you leave the old role in place, admission rejects the update because the
+role no longer matches the tiers. A cluster that has no `spec.role` yet gets
+the matching role from the webhook instead.
+
+`EdgeGateway` and `ManagementHandle` are immutable: they can't change to or
+from another role. A `spec.role` that is set can't be cleared, either. To move
+a cluster to or from an edge gateway or management handle, create a new
+`GarageCluster`.
+
+Setting `role` explicitly is useful as documentation in GitOps, because a
+manifest that declares the wrong role is rejected.
 
 ### Removed fields
 
@@ -741,6 +753,12 @@ Now apply the combined CR:
 kubectl apply -f garage-combined.yaml
 ```
 
+Since `v0.10.0`, if the existing storage cluster already has
+`spec.role: Storage`, set `spec.role: Unified` in `garage-combined.yaml`
+alongside the new `spec.gateway`. Otherwise admission rejects the update,
+because `role: Storage` doesn't allow `spec.gateway`. If the cluster has no
+`spec.role` yet, the webhook sets `Unified` for you.
+
 After the operator reconciles, you should see:
 
 - `kubectl -n $NAMESPACE get garagenode -l garage.rajsingh.info/cluster=garage,garage.rajsingh.info/tier=storage`
@@ -766,7 +784,9 @@ Through `v0.9.x` the operator still served v1beta1 through its conversion
 webhook; since `v0.10.0` it does not, so a recreated edge gateway CR must be
 `v1beta2`. The operator still accepts the two-CR topology. To return to it, reverse the same serialized
 process: scale the unified gateway tier to zero, wait for its exact roles and
-layout history to retire, remove `spec.gateway` from the storage CR, wait for
+layout history to retire, remove `spec.gateway` from the storage CR (since
+`v0.10.0`, also set `spec.role: Storage` if the cluster has
+`spec.role: Unified`), wait for
 the sibling Service to disappear, and then recreate the edge gateway CR. Do not
 run both gateway owners at once.
 

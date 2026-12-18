@@ -49,9 +49,11 @@ grant rule as `GarageBucket`, with source kind `GarageReplication`.
 `storage` and `connectTo` are mutually exclusive. Federation of independently
 managed storage sites uses `remoteClusters`, not `connectTo`. Since `v0.10.0`,
 `spec.role` records the shape: it is optional, the mutating webhook defaults it
-from the configured fields on create and update, it is immutable once set, and
-admission rejects a value that doesn't match the fields. An update that would
-move a cluster with a role to a different shape is therefore rejected. `gateway.replicas`
+from the configured fields on create and update, and admission rejects a value
+that doesn't match the fields. Once set, it may change between `Storage` and
+`Unified` when `spec.gateway` is added or removed; update `spec.role` in the
+same change. `EdgeGateway` and `ManagementHandle` are immutable, and a role
+cannot be cleared once set. `gateway.replicas`
 means Auto gateway identities in a unified cluster, but means replicas in the
 single cluster-level StatefulSet for an edge cluster; it has no scaling effect
 on user-owned Manual `GarageNode`s.
@@ -67,7 +69,7 @@ identity. It does not change the workload type of the default group or Manual
 | Group | Fields | Contract |
 | --- | --- | --- |
 | Image and identity | `image`, `imageRepository`, `imagePullPolicy`, `imagePullSecrets`, `serviceAccountName` | `image` wins over `imageRepository`; image and metadata changes are identity-bearing rollouts |
-| Topology | `role`, `storage`, `gateway`, `connectTo`, `layoutPolicy`, `deletionPolicy` | Shapes are disjoint; `Auto` → `Manual` is a one-way handoff. `role` is optional, defaulted from the tiers, and immutable once set |
+| Topology | `role`, `storage`, `gateway`, `connectTo`, `layoutPolicy`, `deletionPolicy` | Shapes are disjoint; `Auto` → `Manual` is a one-way handoff. `role` is optional and defaulted from the tiers; it may switch between `Storage` and `Unified`, while `EdgeGateway` and `ManagementHandle` are immutable |
 | Placement | `zone`, `zoneFrom`, `defaultNodeTags` | `zone` is the fallback; `zoneFrom` reads a Kubernetes Node label and requires cluster-scoped access |
 | Replication | `replication.factor`, `consistencyMode`, `zoneRedundancyMode`, `zoneRedundancyMinZones` | Factor is 1–7; factor changes require the destructive migration workflow |
 | RPC and Services | `network` | RPC bind/public address, shared secret, bootstrap peers, and Service metadata, type, and IP families (all operator Services) |
