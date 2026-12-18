@@ -63,7 +63,7 @@ func (src *GarageCluster) ConvertTo(dstRaw conversion.Hub) error {
 		return fmt.Errorf("ConvertTo: unexpected hub type %T", dstRaw)
 	}
 
-	dst.ObjectMeta = src.ObjectMeta
+	src.ObjectMeta.DeepCopyInto(&dst.ObjectMeta)
 
 	if err := copyViaJSON(&src.Status, &dst.Status); err != nil {
 		return fmt.Errorf("convert status: %w", err)
@@ -241,7 +241,7 @@ func (dst *GarageCluster) ConvertFrom(srcRaw conversion.Hub) error {
 		return fmt.Errorf("ConvertFrom: unexpected hub type %T", srcRaw)
 	}
 
-	dst.ObjectMeta = src.ObjectMeta
+	src.ObjectMeta.DeepCopyInto(&dst.ObjectMeta)
 
 	if err := copyViaJSON(&src.Status, &dst.Status); err != nil {
 		return fmt.Errorf("convert status: %w", err)

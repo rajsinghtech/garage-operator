@@ -34,7 +34,7 @@ GarageBucketSpec defines the desired state of GarageBucket
 | `lifecycle.rules[].abortIncompleteMultipartUploadDays` | integer | format: "int32"; min: 1 | AbortIncompleteMultipartUploadDays aborts multipart uploads that have been pending for at least this many days. |
 | `lifecycle.rules[].expirationDate` | string | format: "date-time" | ExpirationDate expires current objects on or after this UTC date. |
 | `lifecycle.rules[].expirationDays` | integer | format: "int32"; min: 1 | ExpirationDays expires current objects this many days after creation. |
-| `lifecycle.rules[].filter` | object |  | Filter narrows the rule to a subset of objects. If unset, the rule applies to every object in the bucket. |
+| `lifecycle.rules[].filter` | object | validation: objectSizeGreaterThan must be less than objectSizeLessThan | Filter narrows the rule to a subset of objects. If unset, the rule applies to every object in the bucket. |
 | `lifecycle.rules[].filter.objectSizeGreaterThan` | integer | format: "int64"; min: 0 | ObjectSizeGreaterThan matches objects strictly larger than this many bytes. |
 | `lifecycle.rules[].filter.objectSizeLessThan` | integer | format: "int64"; min: 1 | ObjectSizeLessThan matches objects strictly smaller than this many bytes. |
 | `lifecycle.rules[].filter.prefix` | string |  | Prefix matches object keys starting with this string. |
@@ -50,7 +50,7 @@ GarageBucketSpec defines the desired state of GarageBucket
 | `website.enabled` | boolean |  | Enabled enables static website hosting. |
 | `website.errorDocument` | string |  | ErrorDocument is the error document to serve for 404s |
 | `website.indexDocument` | string | default: "index.html" | IndexDocument is the default index document (default: index.html) |
-| `websiteExposure` | object |  | WebsiteExposure optionally exposes a website-enabled bucket through Kubernetes HTTP routing: an Ingress or a Gateway API HTTPRoute, created in this bucket's namespace and pointing at the referenced cluster's web API Service. At most one of Ingress and Gateway may be set. Requires spec.website.enabled. See the websiteExposure documentation for the hostname semantics (Garage resolves the bucket from the Host header). |
+| `websiteExposure` | object | validation: exactly one of websiteExposure.ingress or websiteExposure.gateway must be set | WebsiteExposure optionally exposes a website-enabled bucket through Kubernetes HTTP routing: an Ingress or a Gateway API HTTPRoute, created in this bucket's namespace and pointing at the referenced cluster's web API Service. At most one of Ingress and Gateway may be set. Requires spec.website.enabled. See the websiteExposure documentation for the hostname semantics (Garage resolves the bucket from the Host header). |
 | `websiteExposure.backendRef` | object |  | BackendRef overrides the Service the exposure routes to. When unset, the operator targets the referenced cluster's web API Service (<cluster>-gateway for unified clusters, <cluster> otherwise). For an Ingress the referent must be a core/v1 Service in the bucket's namespace (Ingress backends cannot cross namespaces). For an HTTPRoute any referent valid for spec.rules\[\].backendRefs is accepted, including cross-namespace ones (which additionally need a gateway API ReferenceGrant). |
 | `websiteExposure.backendRef.group` | string | max length: 253 | Group of the referent. Defaults to "" (the core API group). |
 | `websiteExposure.backendRef.kind` | string | max length: 253 | Kind of the referent. Defaults to Service. |
@@ -78,6 +78,8 @@ GarageBucketSpec defines the desired state of GarageBucket
 - clusterRef.name is immutable after creation: `self.clusterRef.name == oldSelf.clusterRef.name`
 
 - clusterRef.namespace is immutable after creation: `!has(self.clusterRef.__namespace__) || !has(oldSelf.clusterRef.__namespace__) || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__`
+
+- websiteExposure requires spec.website.enabled: true: `!has(self.websiteExposure) || (has(self.website) && has(self.website.enabled) && self.website.enabled)`
 
 ## Status
 

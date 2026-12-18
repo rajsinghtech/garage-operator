@@ -640,6 +640,10 @@ spec:
                                 this string.
                               type: string
                           type: object
+                          x-kubernetes-validations:
+                          - message: objectSizeGreaterThan must be less than objectSizeLessThan
+                            rule: '!has(self.objectSizeGreaterThan) || !has(self.objectSizeLessThan)
+                              || self.objectSizeGreaterThan < self.objectSizeLessThan'
                         id:
                           description: ID is the rule identifier. Must be unique within
                             the bucket.
@@ -657,7 +661,17 @@ spec:
                       required:
                       - id
                       type: object
+                      x-kubernetes-validations:
+                      - message: at least one of expirationDays, expirationDate, or
+                          abortIncompleteMultipartUploadDays must be set
+                        rule: has(self.expirationDays) || has(self.expirationDate)
+                          || has(self.abortIncompleteMultipartUploadDays)
+                      - message: expirationDays and expirationDate are mutually exclusive
+                        rule: '!(has(self.expirationDays) && has(self.expirationDate))'
                     type: array
+                    x-kubernetes-list-map-keys:
+                    - id
+                    x-kubernetes-list-type: map
                 type: object
               localAliases:
                 description: LocalAliases are per-key local aliases for this bucket
@@ -999,6 +1013,10 @@ spec:
                         type: string
                     type: object
                 type: object
+                x-kubernetes-validations:
+                - message: exactly one of websiteExposure.ingress or websiteExposure.gateway
+                    must be set
+                  rule: has(self.ingress) != has(self.gateway)
             required:
             - clusterRef
             type: object
@@ -1008,6 +1026,9 @@ spec:
             - message: clusterRef.namespace is immutable after creation
               rule: '!has(self.clusterRef.__namespace__) || !has(oldSelf.clusterRef.__namespace__)
                 || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__'
+            - message: 'websiteExposure requires spec.website.enabled: true'
+              rule: '!has(self.websiteExposure) || (has(self.website) && has(self.website.enabled)
+                && self.website.enabled)'
           status:
             description: GarageBucketStatus defines the observed state of GarageBucket
             properties:

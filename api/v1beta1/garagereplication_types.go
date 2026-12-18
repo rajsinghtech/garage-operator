@@ -34,6 +34,7 @@ import (
 // GarageReplication never deletes object data on either side.
 // +kubebuilder:validation:XValidation:rule="has(self.mirror) == (has(self.mode) && self.mode == 'Mirror')",message="mirror must be set if and only if mode is Mirror"
 // +kubebuilder:validation:XValidation:rule="!(has(self.source.endpoint) && has(self.destination.endpoint) && self.source.endpoint.url == self.destination.endpoint.url) || self.buckets.all(b, b.source != b.destination)",message="a bucket cannot be replicated onto itself: source and destination are the same endpoint"
+// +kubebuilder:validation:XValidation:rule="!(has(self.source.clusterRef) && has(self.destination.clusterRef) && self.source.clusterRef.name == self.destination.clusterRef.name && (has(self.source.clusterRef.__namespace__) == has(self.destination.clusterRef.__namespace__) && (!has(self.source.clusterRef.__namespace__) || self.source.clusterRef.__namespace__ == self.destination.clusterRef.__namespace__))) || self.buckets.all(b, b.source != b.destination)",message="a bucket cannot be replicated onto itself: source and destination are the same cluster"
 type GarageReplicationSpec struct {
 	// Source is the cluster objects are read from. Its credentials only need
 	// read permission on the source buckets.
@@ -645,6 +646,7 @@ type ReplicationStatistics struct {
 }
 
 // +kubebuilder:object:root=true
+// +kubebuilder:storageversion
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=grepl,categories=garage,singular=garagereplication
 // +kubebuilder:printcolumn:name="Mode",type="string",JSONPath=".spec.mode"

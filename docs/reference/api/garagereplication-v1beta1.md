@@ -190,6 +190,8 @@ GarageReplicationSpec defines the desired state of GarageReplication. GarageRepl
 
 - a bucket cannot be replicated onto itself: source and destination are the same endpoint: `!(has(self.source.endpoint) && has(self.destination.endpoint) && self.source.endpoint.url == self.destination.endpoint.url) || self.buckets.all(b, b.source != b.destination)`
 
+- a bucket cannot be replicated onto itself: source and destination are the same cluster: `!(has(self.source.clusterRef) && has(self.destination.clusterRef) && self.source.clusterRef.name == self.destination.clusterRef.name && (has(self.source.clusterRef.__namespace__) == has(self.destination.clusterRef.__namespace__) && (!has(self.source.clusterRef.__namespace__) || self.source.clusterRef.__namespace__ == self.destination.clusterRef.__namespace__))) || self.buckets.all(b, b.source != b.destination)`
+
 ## Status
 
 GarageReplicationStatus defines the observed state of GarageReplication.
