@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -496,7 +497,7 @@ func TestReconcileKeyPermissions_RevokesDroppedAndSkipsUnchanged(t *testing.T) {
 		if err := r.Get(ctx, types.NamespacedName{Name: bucket.Name, Namespace: testNamespace}, fresh); err != nil {
 			t.Fatalf("get bucket: %v", err)
 		}
-		if want := []string{keyAID}; !stringSlicesEqual(fresh.Status.ManagedKeyGrants, want) {
+		if want := []string{keyAID}; !slices.Equal(fresh.Status.ManagedKeyGrants, want) {
 			t.Errorf("ManagedKeyGrants=%v, want %v", fresh.Status.ManagedKeyGrants, want)
 		}
 	})
@@ -533,7 +534,7 @@ func TestReconcileKeyPermissions_RevokesDroppedAndSkipsUnchanged(t *testing.T) {
 		if err := r.Get(ctx, types.NamespacedName{Name: bucket.Name, Namespace: testNamespace}, fresh); err != nil {
 			t.Fatalf("get bucket: %v", err)
 		}
-		if want := []string{keyAID}; !stringSlicesEqual(fresh.Status.ManagedKeyGrants, want) {
+		if want := []string{keyAID}; !slices.Equal(fresh.Status.ManagedKeyGrants, want) {
 			t.Errorf("ManagedKeyGrants=%v, want %v", fresh.Status.ManagedKeyGrants, want)
 		}
 	})
@@ -580,7 +581,7 @@ func TestReconcileKeyPermissions_RevokesDroppedAndSkipsUnchanged(t *testing.T) {
 		if err := r.Get(ctx, types.NamespacedName{Name: bucket.Name, Namespace: testNamespace}, fresh); err != nil {
 			t.Fatalf("get bucket: %v", err)
 		}
-		if want := []string{keyAID}; !stringSlicesEqual(fresh.Status.ManagedKeyGrants, want) {
+		if want := []string{keyAID}; !slices.Equal(fresh.Status.ManagedKeyGrants, want) {
 			t.Errorf("ManagedKeyGrants=%v, want %v", fresh.Status.ManagedKeyGrants, want)
 		}
 	})

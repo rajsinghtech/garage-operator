@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -74,7 +75,7 @@ func TestReconcileManagedBucketPermissions_PendingBucketRefDoesNotBlockOtherGran
 	if len(denies) != 0 {
 		t.Fatalf("denies=%+v, want no revocation while a ref is unresolved", denies)
 	}
-	if !stringSliceContains(key.Status.ManagedBucketGrants, oldBucketID) {
+	if !slices.Contains(key.Status.ManagedBucketGrants, oldBucketID) {
 		t.Fatalf("managed grants=%v, want %s still reserved", key.Status.ManagedBucketGrants, oldBucketID)
 	}
 	cond := meta.FindStatusCondition(key.Status.Conditions, garagev1beta1.ConditionPermissionsConfigured)
@@ -160,7 +161,7 @@ func TestReconcileKeyPermissions_PendingKeyRefDoesNotBlockOtherGrants(t *testing
 	if len(denies) != 0 {
 		t.Fatalf("denies=%+v, want no revocation while a ref is unresolved", denies)
 	}
-	if !stringSliceContains(bucket.Status.ManagedKeyGrants, oldKeyID) {
+	if !slices.Contains(bucket.Status.ManagedKeyGrants, oldKeyID) {
 		t.Fatalf("managed grants=%v, want %s still reserved", bucket.Status.ManagedKeyGrants, oldKeyID)
 	}
 }
