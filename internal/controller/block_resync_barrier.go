@@ -51,6 +51,13 @@ const (
 	// Upstream schedules block garbage collection at BLOCK_GC_DELAY + 10s.
 	garageBlockGCDelay    = 610 * time.Second
 	blockRepairWorkerName = "Block repair worker"
+	// Garage v2.6.0 RepairWorker (src/block/repair.rs:126-145) and refcount
+	// commits (src/block/resync.rs:169-202) enqueue blocks into DeferredWorker
+	// (src/block/resync_queue.rs:21-24,376-385), which buffers them in RAM for
+	// up to 2s before flushing into idxqueue. BlockResyncManager::queue_len()
+	// only counts idxqueue (src/block/resync.rs:100-103), so resync workers can
+	// look idle with queueLength=0 while deferred blocks are still pending.
+	blockResyncDeferredWorkerName = "Block resync queue deferred worker"
 )
 
 type blockResyncNodeObservation struct {
@@ -499,21 +506,28 @@ func blockResyncObservationFromResponses(
 		evidence := observedNodes[nodeID]
 		evidence.WorkersObserved = true
 		evidence.Workers = append([]garage.WorkerInfo(nil), nodeWorkers...)
-		var persistentErrors uint64
+		var resyncQueue, deferredQueue, persistentErrors uint64
 		for i := range nodeWorkers {
 			worker := &nodeWorkers[i]
+			if worker.Name == blockResyncDeferredWorkerName {
+				if worker.QueueLength != nil {
+					deferredQueue += *worker.QueueLength
+				}
+				continue
+			}
 			if !isBlockResyncWorkerName(worker.Name) ||
 				worker.QueueLength == nil || worker.PersistentErrors == nil {
 				continue
 			}
-			if *worker.QueueLength > evidence.QueueLength {
-				evidence.QueueLength = *worker.QueueLength
+			if *worker.QueueLength > resyncQueue {
+				resyncQueue = *worker.QueueLength
 			}
 			evidence.BlockErrorsObserved = true
 			if *worker.PersistentErrors > persistentErrors {
 				persistentErrors = *worker.PersistentErrors
 			}
 		}
+		evidence.QueueLength = resyncQueue + deferredQueue
 		evidence.ErrorCount += persistentErrors
 		observedNodes[nodeID] = evidence
 	}
@@ -620,6 +634,16 @@ func isBlockResyncWorkerName(name string) bool {
 	}
 	_, err := strconv.ParseUint(ordinal, 10, 64)
 	return err == nil
+}
+
+// isBlockResyncDeferredWorkerPending reports whether Garage's deferred resync
+// queue worker (src/block/resync_queue.rs:374-385) is still flushing or holds
+// buffered hashes not yet visible in ResyncWorker.QueueLength.
+func isBlockResyncDeferredWorkerPending(worker *garage.WorkerInfo) bool {
+	if worker.Name != blockResyncDeferredWorkerName {
+		return false
+	}
+	return !worker.State.IsIdle() || (worker.QueueLength != nil && *worker.QueueLength > 0)
 }
 
 func blockRepairWorker(workers []garage.WorkerInfo, id uint64) *garage.WorkerInfo {
@@ -810,6 +834,10 @@ func evaluateBlockResyncProgress(
 		foundEnabled := false
 		for i := range nodeWorkers {
 			worker := &nodeWorkers[i]
+			if isBlockResyncDeferredWorkerPending(worker) {
+				allResyncIdle = false
+				continue
+			}
 			if !isBlockResyncWorkerName(worker.Name) ||
 				worker.QueueLength == nil || worker.PersistentErrors == nil {
 				continue
