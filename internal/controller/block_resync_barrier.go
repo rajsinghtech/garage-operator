@@ -43,6 +43,13 @@ const (
 	// Upstream schedules block garbage collection at BLOCK_GC_DELAY + 10s.
 	garageBlockGCDelay    = 610 * time.Second
 	blockRepairWorkerName = "Block repair worker"
+	// Garage v2.6.0 RepairWorker (src/block/repair.rs:126-145) and refcount
+	// commits (src/block/resync.rs:169-202) enqueue blocks into DeferredWorker
+	// (src/block/resync_queue.rs:21-24,376-385), which buffers them in RAM for
+	// up to 2s before flushing into idxqueue. BlockResyncManager::queue_len()
+	// only counts idxqueue (src/block/resync.rs:100-103), so resync workers can
+	// look idle with queueLength=0 while deferred blocks are still pending.
+	blockResyncDeferredWorkerName = "Block resync queue deferred worker"
 )
 
 type blockResyncNodeObservation struct {

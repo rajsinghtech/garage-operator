@@ -144,8 +144,7 @@ func TestCELIdentityImmutabilityWithoutWebhooks(t *testing.T) {
 			Spec: GarageKeySpec{
 				ClusterRef: ClusterReference{Name: "c1"},
 				ImportKey: &ImportKeyConfig{
-					AccessKeyID: "GK0123456789abcdef01234567",
-					SecretRef:   &corev1.SecretReference{Name: "sec", Namespace: ns},
+					SecretRef: &corev1.SecretReference{Name: "sec", Namespace: ns},
 				},
 			},
 		}
@@ -153,7 +152,7 @@ func TestCELIdentityImmutabilityWithoutWebhooks(t *testing.T) {
 			t.Fatalf("create imported key: %v", err)
 		}
 		changeImport := kImported.DeepCopy()
-		changeImport.Spec.ImportKey.AccessKeyID = "GKffffffffffffffffffffffff"
+		changeImport.Spec.ImportKey.SecretRef.Name = "sec-other"
 		if err := k8sClient.Update(ctx, changeImport); err == nil || !strings.Contains(err.Error(), "importKey is immutable") {
 			t.Fatalf("expected changing importKey rejected, got %v", err)
 		}

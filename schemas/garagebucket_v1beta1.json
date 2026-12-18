@@ -169,6 +169,12 @@
                       }
                     },
                     "type": "object",
+                    "x-kubernetes-validations": [
+                      {
+                        "message": "objectSizeGreaterThan must be less than objectSizeLessThan",
+                        "rule": "!has(self.objectSizeGreaterThan) || !has(self.objectSizeLessThan) || self.objectSizeGreaterThan < self.objectSizeLessThan"
+                      }
+                    ],
                     "additionalProperties": false
                   },
                   "id": {
@@ -190,9 +196,23 @@
                   "id"
                 ],
                 "type": "object",
+                "x-kubernetes-validations": [
+                  {
+                    "message": "at least one of expirationDays, expirationDate, or abortIncompleteMultipartUploadDays must be set",
+                    "rule": "has(self.expirationDays) || has(self.expirationDate) || has(self.abortIncompleteMultipartUploadDays)"
+                  },
+                  {
+                    "message": "expirationDays and expirationDate are mutually exclusive",
+                    "rule": "!(has(self.expirationDays) && has(self.expirationDate))"
+                  }
+                ],
                 "additionalProperties": false
               },
-              "type": "array"
+              "type": "array",
+              "x-kubernetes-list-map-keys": [
+                "id"
+              ],
+              "x-kubernetes-list-type": "map"
             }
           },
           "type": "object",
@@ -425,6 +445,12 @@
             }
           },
           "type": "object",
+          "x-kubernetes-validations": [
+            {
+              "message": "exactly one of websiteExposure.ingress or websiteExposure.gateway must be set",
+              "rule": "has(self.ingress) != has(self.gateway)"
+            }
+          ],
           "additionalProperties": false
         }
       },
@@ -440,6 +466,10 @@
         {
           "message": "clusterRef.namespace is immutable after creation",
           "rule": "!has(self.clusterRef.__namespace__) || !has(oldSelf.clusterRef.__namespace__) || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__"
+        },
+        {
+          "message": "websiteExposure requires spec.website.enabled: true",
+          "rule": "!has(self.websiteExposure) || (has(self.website) && has(self.website.enabled) && self.website.enabled)"
         }
       ],
       "additionalProperties": false

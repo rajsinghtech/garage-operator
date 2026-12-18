@@ -25,6 +25,7 @@ import (
 // GarageBucketSpec defines the desired state of GarageBucket
 // +kubebuilder:validation:XValidation:rule="self.clusterRef.name == oldSelf.clusterRef.name",message="clusterRef.name is immutable after creation"
 // +kubebuilder:validation:XValidation:rule="!has(self.clusterRef.__namespace__) || !has(oldSelf.clusterRef.__namespace__) || self.clusterRef.__namespace__ == oldSelf.clusterRef.__namespace__",message="clusterRef.namespace is immutable after creation"
+// +kubebuilder:validation:XValidation:rule="!has(self.websiteExposure) || (has(self.website) && has(self.website.enabled) && self.website.enabled)",message="websiteExposure requires spec.website.enabled: true"
 type GarageBucketSpec struct {
 	// ClusterRef references the GarageCluster this bucket belongs to
 	// +required
@@ -195,6 +196,7 @@ type WebsiteConfig struct {
 // For an Ingress, which has no such rewrite filter, only the canonical
 // hostname and the global alias are accepted; any other hostname is refused
 // on the WebsiteExposed condition.
+// +kubebuilder:validation:XValidation:rule="has(self.ingress) != has(self.gateway)",message="exactly one of websiteExposure.ingress or websiteExposure.gateway must be set"
 type WebsiteExposureConfig struct {
 	// Hostnames are the external hostnames the exposure routes on. When
 	// empty, the operator uses the single canonical hostname
@@ -327,6 +329,8 @@ type WebsiteExposureGatewayConfig struct {
 type BucketLifecycle struct {
 	// Rules to apply. The operator replaces the bucket's lifecycle
 	// configuration with this exact set on each reconcile.
+	// +listType=map
+	// +listMapKey=id
 	// +optional
 	Rules []LifecycleRule `json:"rules,omitempty"`
 }
@@ -334,6 +338,8 @@ type BucketLifecycle struct {
 // LifecycleRule is a single lifecycle rule. At least one action
 // (ExpirationDays, ExpirationDate, AbortIncompleteMultipartUploadDays)
 // must be set. ExpirationDays and ExpirationDate are mutually exclusive.
+// +kubebuilder:validation:XValidation:rule="has(self.expirationDays) || has(self.expirationDate) || has(self.abortIncompleteMultipartUploadDays)",message="at least one of expirationDays, expirationDate, or abortIncompleteMultipartUploadDays must be set"
+// +kubebuilder:validation:XValidation:rule="!(has(self.expirationDays) && has(self.expirationDate))",message="expirationDays and expirationDate are mutually exclusive"
 type LifecycleRule struct {
 	// ID is the rule identifier. Must be unique within the bucket.
 	// +required
@@ -369,6 +375,7 @@ type LifecycleRule struct {
 }
 
 // LifecycleFilter narrows a lifecycle rule to a subset of objects.
+// +kubebuilder:validation:XValidation:rule="!has(self.objectSizeGreaterThan) || !has(self.objectSizeLessThan) || self.objectSizeGreaterThan < self.objectSizeLessThan",message="objectSizeGreaterThan must be less than objectSizeLessThan"
 type LifecycleFilter struct {
 	// Prefix matches object keys starting with this string.
 	// +optional

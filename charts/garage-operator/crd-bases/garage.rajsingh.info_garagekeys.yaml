@@ -264,6 +264,20 @@ spec:
                     type: object
                     x-kubernetes-map-type: atomic
                 type: object
+                x-kubernetes-validations:
+                - message: specify either secretRef or inline credentials (accessKeyId/secretAccessKey),
+                    not both
+                  rule: has(self.secretRef) != (has(self.accessKeyId) || has(self.secretAccessKey))
+                - message: both accessKeyId and secretAccessKey are required when
+                    specifying inline credentials
+                  rule: has(self.secretRef) || (has(self.accessKeyId) && has(self.secretAccessKey))
+                - message: accessKeyIdKey and secretAccessKeyKey can only be used
+                    with secretRef
+                  rule: has(self.secretRef) || (!has(self.accessKeyIdKey) && !has(self.secretAccessKeyKey))
+                - message: accessKeyIdKey and secretAccessKeyKey must be different
+                  rule: '!has(self.secretRef) || (has(self.accessKeyIdKey) ? self.accessKeyIdKey
+                    : ''access-key-id'') != (has(self.secretAccessKeyKey) ? self.secretAccessKeyKey
+                    : ''secret-access-key'')'
               name:
                 description: |-
                   Name is a friendly name for this access key
@@ -415,6 +429,8 @@ spec:
             - message: importKey is immutable after creation
               rule: has(self.importKey) == has(oldSelf.importKey) && (!has(self.importKey)
                 || self.importKey == oldSelf.importKey)
+            - message: expiresAt and neverExpires are mutually exclusive
+              rule: '!(has(self.expiresAt) && has(self.neverExpires) && self.neverExpires)'
           status:
             description: GarageKeyStatus defines the observed state of GarageKey
             properties:

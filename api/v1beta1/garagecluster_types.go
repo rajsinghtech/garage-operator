@@ -382,6 +382,7 @@ type MaintenanceSpec struct {
 }
 
 // PodDisruptionBudgetConfig configures PodDisruptionBudget for Garage pods
+// +kubebuilder:validation:XValidation:rule="!(has(self.minAvailable) && has(self.maxUnavailable))",message="minAvailable and maxUnavailable are mutually exclusive"
 type PodDisruptionBudgetConfig struct {
 	// Enabled enables PodDisruptionBudget creation
 	// +kubebuilder:default=true
@@ -402,6 +403,8 @@ type PodDisruptionBudgetConfig struct {
 }
 
 // ReplicationConfig configures data replication
+// +kubebuilder:validation:XValidation:rule="has(self.zoneRedundancyMinZones) == (has(self.zoneRedundancyMode) && self.zoneRedundancyMode == 'AtLeast')",message="zoneRedundancyMinZones must be set if and only if zoneRedundancyMode is AtLeast"
+// +kubebuilder:validation:XValidation:rule="!has(self.zoneRedundancyMinZones) || self.zoneRedundancyMinZones <= (has(self.factor) ? self.factor : 3)",message="zoneRedundancyMinZones cannot exceed replication factor"
 type ReplicationConfig struct {
 	// Factor is the replication factor (1, 2, 3, 5, 7, etc.)
 	// Must be the same on all nodes in the cluster
@@ -819,6 +822,7 @@ type ServiceConfig struct {
 	LoadBalancerSourceRanges []string `json:"loadBalancerSourceRanges,omitempty"`
 
 	// ExternalTrafficPolicy for LoadBalancer/NodePort.
+	// +kubebuilder:validation:Enum=Cluster;Local
 	// +optional
 	ExternalTrafficPolicy corev1.ServiceExternalTrafficPolicy `json:"externalTrafficPolicy,omitempty"`
 
@@ -1217,6 +1221,8 @@ type KubernetesDiscoveryConfig struct {
 }
 
 // ConsulDiscoveryConfig configures Consul peer discovery
+// +kubebuilder:validation:XValidation:rule="has(self.clientCertSecretRef) == has(self.clientKeySecretRef)",message="clientCertSecretRef and clientKeySecretRef must be configured together"
+// +kubebuilder:validation:XValidation:rule="!has(self.clientCertSecretRef) || !has(self.api) || self.api != 'agent'",message="clientCertSecretRef is supported only with api: catalog"
 type ConsulDiscoveryConfig struct {
 	// Enabled enables Consul-based discovery
 	// +optional
@@ -1459,6 +1465,15 @@ type RemoteClusterConnection struct {
 	// Example: "ottawa-garage-gw-{ordinal}.keiretsu.ts.net:3901"
 	// +optional
 	GatewayRPCEndpointTemplate string `json:"gatewayRpcEndpointTemplate,omitempty"`
+
+	// StorageRPCEndpointTemplate is a hostname:port template used by federation
+	// to connect to remote storage pods individually, mirroring
+	// GatewayRPCEndpointTemplate. The literal `{ordinal}` is replaced with each
+	// remote storage pod's ordinal (0, 1, ...).
+	//
+	// Example: "ottawa-storage-{ordinal}.keiretsu.ts.net:3901"
+	// +optional
+	StorageRPCEndpointTemplate string `json:"storageRpcEndpointTemplate,omitempty"`
 }
 
 // ConnectToConfig specifies how a gateway cluster connects to a storage cluster.
@@ -1534,6 +1549,7 @@ type LayoutManagementConfig struct {
 	//
 	// Deprecated: MinNodesHealthy is currently a no-op and is ignored by the
 	// controller; it will be removed in the next API version.
+	// +kubebuilder:validation:Minimum=0
 	// +optional
 	MinNodesHealthy int `json:"minNodesHealthy,omitempty"`
 

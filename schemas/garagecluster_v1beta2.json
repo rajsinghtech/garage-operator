@@ -359,10 +359,12 @@
                 },
                 "name": {
                   "description": "Name of the GarageCluster resource.",
+                  "maxLength": 253,
                   "type": "string"
                 },
                 "namespace": {
                   "description": "Namespace of the GarageCluster. Defaults to the referencing resource's namespace.\nCross-namespace references require a GarageReferenceGrant in the target namespace.",
+                  "maxLength": 63,
                   "type": "string"
                 }
               },
@@ -612,6 +614,16 @@
                 }
               },
               "type": "object",
+              "x-kubernetes-validations": [
+                {
+                  "message": "clientCertSecretRef and clientKeySecretRef must be configured together",
+                  "rule": "has(self.clientCertSecretRef) == has(self.clientKeySecretRef)"
+                },
+                {
+                  "message": "clientCertSecretRef is supported only with api: catalog",
+                  "rule": "!has(self.clientCertSecretRef) || !has(self.api) || self.api != 'agent'"
+                }
+              ],
               "additionalProperties": false
             },
             "kubernetes": {
@@ -2581,6 +2593,12 @@
                 }
               },
               "type": "object",
+              "x-kubernetes-validations": [
+                {
+                  "message": "minAvailable and maxUnavailable are mutually exclusive",
+                  "rule": "!(has(self.minAvailable) && has(self.maxUnavailable))"
+                }
+              ],
               "additionalProperties": false
             },
             "podLabels": {
@@ -3236,6 +3254,7 @@
             },
             "minNodesHealthy": {
               "description": "MinNodesHealthy is the minimum healthy nodes required before applying layout changes.\n\nDeprecated: MinNodesHealthy is currently a no-op and is ignored by the\ncontroller; it will be removed in the next API version.",
+              "minimum": 0,
               "type": "integer"
             },
             "redundancyVerification": {
@@ -3470,6 +3489,10 @@
                 },
                 "externalTrafficPolicy": {
                   "description": "ExternalTrafficPolicy for LoadBalancer/NodePort.",
+                  "enum": [
+                    "Cluster",
+                    "Local"
+                  ],
                   "type": "string"
                 },
                 "ipFamilies": {
@@ -3767,6 +3790,16 @@
             "factor"
           ],
           "type": "object",
+          "x-kubernetes-validations": [
+            {
+              "message": "zoneRedundancyMinZones must be set if and only if zoneRedundancyMode is AtLeast",
+              "rule": "has(self.zoneRedundancyMinZones) == (has(self.zoneRedundancyMode) && self.zoneRedundancyMode == 'AtLeast')"
+            },
+            {
+              "message": "zoneRedundancyMinZones cannot exceed replication factor",
+              "rule": "!has(self.zoneRedundancyMinZones) || self.zoneRedundancyMinZones <= (has(self.factor) ? self.factor : 3)"
+            }
+          ],
           "additionalProperties": false
         },
         "s3Api": {
@@ -8368,6 +8401,12 @@
                 }
               },
               "type": "object",
+              "x-kubernetes-validations": [
+                {
+                  "message": "minAvailable and maxUnavailable are mutually exclusive",
+                  "rule": "!(has(self.minAvailable) && has(self.maxUnavailable))"
+                }
+              ],
               "additionalProperties": false
             },
             "podLabels": {

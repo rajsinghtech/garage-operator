@@ -510,6 +510,9 @@ func (r *GarageKeyReconciler) importKey(ctx context.Context, key *garagev1beta1.
 		if existing.SecretAccessKey != secretKey {
 			return nil, "", fmt.Errorf("garage key %q secret does not match configured import material", accessKeyID)
 		}
+		if _, err := r.updateKeyIfNeeded(ctx, key, garageClient, existing); err != nil {
+			return nil, "", err
+		}
 		return existing, secretKey, nil
 	}
 	if !garage.IsNotFound(err) {
@@ -541,6 +544,9 @@ func (r *GarageKeyReconciler) importKey(ctx context.Context, key *garagev1beta1.
 		if garage.IsConflict(err) {
 			existing, fetchErr := garageClient.GetKey(ctx, garage.GetKeyRequest{ID: accessKeyID, ShowSecretKey: true})
 			if fetchErr == nil && existing.AccessKeyID == accessKeyID && existing.SecretAccessKey == secretKey {
+				if _, err := r.updateKeyIfNeeded(ctx, key, garageClient, existing); err != nil {
+					return nil, "", err
+				}
 				return existing, secretKey, nil
 			}
 			if garage.IsNotFound(fetchErr) {
@@ -559,6 +565,13 @@ func (r *GarageKeyReconciler) importKey(ctx context.Context, key *garagev1beta1.
 			return nil, "", newImportKeyRejectedError(err, secretKey)
 		}
 		return nil, "", fmt.Errorf("failed to import key: %w", err)
+	}
+	// Garage's ImportKey only accepts accessKeyId, secretAccessKey, and name
+	// (src/api/admin/key.rs:161-185, src/model/key_table.rs:158); apply
+	// expiration, neverExpires, and createBucket immediately so the key never
+	// reaches Ready with missing expiry or permissions.
+	if _, err := r.updateKeyIfNeeded(ctx, key, garageClient, imported); err != nil {
+		return nil, "", err
 	}
 	return imported, secretKey, nil
 }
@@ -760,6 +773,12 @@ func (r *GarageKeyReconciler) createOrAdoptDeterministic(ctx context.Context, ke
 		Name:            keyName,
 	})
 	if err == nil {
+		// Garage's ImportKey only accepts accessKeyId, secretAccessKey, and name
+		// (src/api/admin/key.rs:161-185, src/model/key_table.rs:158); apply
+		// expiration, neverExpires, and createBucket immediately.
+		if _, err := r.updateKeyIfNeeded(ctx, key, garageClient, imported); err != nil {
+			return nil, "", err
+		}
 		return imported, secretKey, nil
 	}
 

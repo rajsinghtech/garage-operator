@@ -1260,7 +1260,12 @@ func (s *redundancyStep) finish() metav1.Condition {
 	idle := true
 	for _, nodeID := range s.obs.OwnedNodeIDs {
 		found := false
-		for _, worker := range s.obs.Workers[nodeID] {
+		for i := range s.obs.Workers[nodeID] {
+			worker := &s.obs.Workers[nodeID][i]
+			if isBlockResyncDeferredWorkerPending(worker) {
+				idle = false
+				continue
+			}
 			if !isBlockResyncWorkerName(worker.Name) || worker.QueueLength == nil || worker.PersistentErrors == nil {
 				continue
 			}
@@ -1527,10 +1532,19 @@ func redundancyProgressNodes(
 		}
 		workers := obs.Workers[nodeID]
 		entry := garagev1beta2.NodeRedundancyStatus{NodeID: nodeID, Observed: true}
-		var resyncQueue, syncPartitions, metadataQueue uint64
+		var resyncQueue, deferredQueue, syncPartitions, metadataQueue uint64
 		resyncIdle, resyncSeen, syncSeen, metadataSeen := true, false, false, false
 		for i := range workers {
 			worker := &workers[i]
+			if worker.Name == blockResyncDeferredWorkerName {
+				if worker.QueueLength != nil {
+					deferredQueue += *worker.QueueLength
+				}
+				if isBlockResyncDeferredWorkerPending(worker) {
+					resyncIdle = false
+				}
+				continue
+			}
 			if worker.QueueLength == nil {
 				continue
 			}
@@ -1550,7 +1564,7 @@ func redundancyProgressNodes(
 			}
 		}
 		if resyncSeen {
-			entry.ResyncQueueLength = ptr.To(clampInt64(resyncQueue))
+			entry.ResyncQueueLength = ptr.To(clampInt64(resyncQueue + deferredQueue))
 			entry.ResyncIdle = ptr.To(resyncIdle)
 		}
 		entry.BlockErrors = ptr.To(int32(min(obs.BlockErrorCounts[nodeID], 1<<31-1)))

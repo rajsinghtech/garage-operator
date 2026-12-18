@@ -119,21 +119,28 @@ func blockResyncObservationFromResponses(
 		evidence := observedNodes[nodeID]
 		evidence.WorkersObserved = true
 		evidence.Workers = append([]garage.WorkerInfo(nil), nodeWorkers...)
-		var persistentErrors uint64
+		var resyncQueue, deferredQueue, persistentErrors uint64
 		for i := range nodeWorkers {
 			worker := &nodeWorkers[i]
+			if worker.Name == blockResyncDeferredWorkerName {
+				if worker.QueueLength != nil {
+					deferredQueue += *worker.QueueLength
+				}
+				continue
+			}
 			if !isBlockResyncWorkerName(worker.Name) ||
 				worker.QueueLength == nil || worker.PersistentErrors == nil {
 				continue
 			}
-			if *worker.QueueLength > evidence.QueueLength {
-				evidence.QueueLength = *worker.QueueLength
+			if *worker.QueueLength > resyncQueue {
+				resyncQueue = *worker.QueueLength
 			}
 			evidence.BlockErrorsObserved = true
 			if *worker.PersistentErrors > persistentErrors {
 				persistentErrors = *worker.PersistentErrors
 			}
 		}
+		evidence.QueueLength = resyncQueue + deferredQueue
 		evidence.ErrorCount += persistentErrors
 		observedNodes[nodeID] = evidence
 	}
@@ -240,6 +247,16 @@ func isBlockResyncWorkerName(name string) bool {
 	}
 	_, err := strconv.ParseUint(ordinal, 10, 64)
 	return err == nil
+}
+
+// isBlockResyncDeferredWorkerPending reports whether Garage's deferred resync
+// queue worker (src/block/resync_queue.rs:374-385) is still flushing or holds
+// buffered hashes not yet visible in ResyncWorker.QueueLength.
+func isBlockResyncDeferredWorkerPending(worker *garage.WorkerInfo) bool {
+	if worker.Name != blockResyncDeferredWorkerName {
+		return false
+	}
+	return !worker.State.IsIdle() || (worker.QueueLength != nil && *worker.QueueLength > 0)
 }
 
 func blockRepairWorker(workers []garage.WorkerInfo, id uint64) *garage.WorkerInfo {
@@ -430,6 +447,10 @@ func evaluateBlockResyncProgress(
 		foundEnabled := false
 		for i := range nodeWorkers {
 			worker := &nodeWorkers[i]
+			if isBlockResyncDeferredWorkerPending(worker) {
+				allResyncIdle = false
+				continue
+			}
 			if !isBlockResyncWorkerName(worker.Name) ||
 				worker.QueueLength == nil || worker.PersistentErrors == nil {
 				continue

@@ -133,8 +133,11 @@ func (r *GarageClusterReconciler) handleOperationalAnnotations(ctx context.Conte
 	var garageClient *garage.Client
 	if needsClient {
 		adminToken, err := r.getAdminToken(ctx, cluster)
-		if err != nil || adminToken == "" {
+		if err != nil {
 			return fmt.Errorf("admin token required for operational annotation: %w", err)
+		}
+		if adminToken == "" {
+			return fmt.Errorf("admin token required for operational annotation")
 		}
 		adminPort := getAdminPort(cluster)
 		adminEndpoint := "http://" + svcFQDN(cluster.Name, cluster.Namespace, adminPort, r.ClusterDomain)
@@ -322,14 +325,24 @@ func (r *GarageClusterReconciler) reconcileWorkers(ctx context.Context, cluster 
 		return nil
 	}
 	adminToken, err := r.getAdminToken(ctx, cluster)
-	if err != nil || adminToken == "" {
+	if err != nil {
 		return fmt.Errorf("admin token required for worker variable reconciliation: %w", err)
+	}
+	if adminToken == "" {
+		return fmt.Errorf("admin token required for worker variable reconciliation")
 	}
 	adminPort := getAdminPort(cluster)
 	adminEndpoint := "http://" + svcFQDN(cluster.Name, cluster.Namespace, adminPort, r.ClusterDomain)
 	c := garage.NewClient(adminEndpoint, adminToken)
+	return applyClusterWorkerVariables(ctx, cluster, c)
+}
 
+func applyClusterWorkerVariables(ctx context.Context, cluster *garagev1beta2.GarageCluster, c *garage.Client) error {
 	w := cluster.Spec.Workers
+	if w == nil {
+		return nil
+	}
+	disableScrub := cluster.Spec.Blocks != nil && cluster.Spec.Blocks.DisableScrub
 	type workerVar struct {
 		name  string
 		value *int32
@@ -341,6 +354,15 @@ func (r *GarageClusterReconciler) reconcileWorkers(ctx context.Context, cluster 
 	}
 	for _, v := range vars {
 		if v.value == nil {
+			continue
+		}
+		// Garage only registers scrub-tranquility when disable_scrub is false
+		// (src/block/manager.rs:223-229); calling SetWorkerVariable when scrub
+		// is disabled fails with "variable does not exist"
+		// (src/util/background/vars.rs:66-71) and would abort before applying
+		// resync-worker-count and resync-tranquility.
+		if v.name == "scrub-tranquility" && disableScrub {
+			logf.FromContext(ctx).V(1).Info("Skipping scrub-tranquility worker variable because spec.blocks.disableScrub is true")
 			continue
 		}
 		if err := c.SetWorkerVariable(ctx, "*", v.name, fmt.Sprintf("%d", *v.value)); err != nil {
