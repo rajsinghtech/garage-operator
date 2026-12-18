@@ -218,7 +218,7 @@ spec:
 ### Smaller `garageclusters` CRD
 
 Dropping the served `v1beta1` `GarageCluster` schema and the dead fields
-shrinks the `garageclusters` CRD by about 61%, from 665,965 to 259,409 bytes
+shrinks the `garageclusters` CRD by about 61%, from 662,776 to 259,883 bytes
 of JSON. It now fits under Kubernetes' 262,144-byte limit for the
 `kubectl.kubernetes.io/last-applied-configuration` annotation, so plain
 `kubectl apply -f` works on the CRD. On `v0.9.x` the same command failed with
