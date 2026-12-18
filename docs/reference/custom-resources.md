@@ -14,7 +14,7 @@ freshness in CI.
 
 | Kind | API version | Scope | Purpose |
 | --- | --- | --- | --- |
-| `GarageCluster` | `garage.rajsingh.info/v1beta2` (preferred), `v1beta1` (deprecated) | Namespaced | Garage topology, configuration, layout, federation, health, and operations |
+| `GarageCluster` | `garage.rajsingh.info/v1beta2` (`v1beta1` not served since `v0.10.0`) | Namespaced | Garage topology, configuration, layout, federation, health, and operations |
 | `GarageBucket` | `garage.rajsingh.info/v1beta1` | Namespaced | Bucket, aliases, quotas, website, lifecycle, and key grants |
 | `GarageKey` | `garage.rajsingh.info/v1beta1` | Namespaced | S3 key import/generation and permissions |
 | `GarageNode` | `garage.rajsingh.info/v1beta1` | Namespaced | One managed, gateway, external, or node-local Garage identity |
@@ -39,15 +39,21 @@ grant rule as `GarageBucket`, with source kind `GarageReplication`.
 
 ### Topology shapes
 
-| Shape | Required fields | Operator-owned workload |
-| --- | --- | --- |
-| Storage | `storage` | One single-replica StatefulSet per managed StatefulSet-backed storage `GarageNode`; each `storage.nodeLocalPools` entry adds a DaemonSet with one Garage member per selected Kubernetes Node |
-| Unified | `storage` + `gateway` | Storage members (StatefulSets plus any node-local DaemonSet members) plus one persistent-identity gateway `GarageNode` per Auto gateway replica |
-| Edge gateway | `gateway` + `connectTo` | One cluster-level gateway StatefulSet; storage is remote |
-| Management handle | `connectTo` only | No Garage workload, PVC, Service, or node |
+| Shape | `spec.role` | Required fields | Operator-owned workload |
+| --- | --- | --- | --- |
+| Storage | `Storage` | `storage` | One single-replica StatefulSet per managed StatefulSet-backed storage `GarageNode`; each `storage.nodeLocalPools` entry adds a DaemonSet with one Garage member per selected Kubernetes Node |
+| Unified | `Unified` | `storage` + `gateway` | Storage members (StatefulSets plus any node-local DaemonSet members) plus one persistent-identity gateway `GarageNode` per Auto gateway replica |
+| Edge gateway | `EdgeGateway` | `gateway` + `connectTo` | One cluster-level gateway StatefulSet; storage is remote |
+| Management handle | `ManagementHandle` | `connectTo` only | No Garage workload, PVC, Service, or node |
 
 `storage` and `connectTo` are mutually exclusive. Federation of independently
-managed storage sites uses `remoteClusters`, not `connectTo`. `gateway.replicas`
+managed storage sites uses `remoteClusters`, not `connectTo`. Since `v0.10.0`,
+`spec.role` records the shape: it is optional, the mutating webhook defaults it
+from the configured fields on create and update, and admission rejects a value
+that doesn't match the fields. Once set, it may change between `Storage` and
+`Unified` when `spec.gateway` is added or removed; update `spec.role` in the
+same change. `EdgeGateway` and `ManagementHandle` are immutable, and a role
+cannot be cleared once set. `gateway.replicas`
 means Auto gateway identities in a unified cluster, but means replicas in the
 single cluster-level StatefulSet for an edge cluster; it has no scaling effect
 on user-owned Manual `GarageNode`s.
@@ -63,7 +69,7 @@ identity. It does not change the workload type of the default group or Manual
 | Group | Fields | Contract |
 | --- | --- | --- |
 | Image and identity | `image`, `imageRepository`, `imagePullPolicy`, `imagePullSecrets`, `serviceAccountName` | `image` wins over `imageRepository`; image and metadata changes are identity-bearing rollouts |
-| Topology | `storage`, `gateway`, `connectTo`, `layoutPolicy`, `deletionPolicy` | Shapes are disjoint; `Auto` → `Manual` is a one-way handoff |
+| Topology | `role`, `storage`, `gateway`, `connectTo`, `layoutPolicy`, `deletionPolicy` | Shapes are disjoint; `Auto` → `Manual` is a one-way handoff. `role` is optional and defaulted from the tiers; it may switch between `Storage` and `Unified`, while `EdgeGateway` and `ManagementHandle` are immutable |
 | Placement | `zone`, `zoneFrom`, `defaultNodeTags` | `zone` is the fallback; `zoneFrom` reads a Kubernetes Node label and requires cluster-scoped access |
 | Replication | `replication.factor`, `consistencyMode`, `zoneRedundancyMode`, `zoneRedundancyMinZones` | Factor is 1–7; factor changes require the destructive migration workflow |
 | RPC and Services | `network` | RPC bind/public address, shared secret, bootstrap peers, and Service metadata, type, and IP families (all operator Services) |
@@ -88,7 +94,7 @@ identity. It does not change the workload type of the default group or Manual
 | `storage.metadataFsync` | Enables fsync for metadata transactions. `GarageNode.spec.storage.metadataFsync` can override the cluster value for one node. |
 | `storage.dataFsync` | Enables fsync for data block writes. `GarageNode.spec.storage.dataFsync` can override the cluster value for one node. |
 | `storage.nodeLocalPools` | Additive selector-driven HostPath identities. Each selected Kubernetes Node gets one Garage role; the pool is not a replication group or failure domain. When selected Nodes equal `replication.factor`, use `node-local-out-of-service` then `node-local-replace-identity` instead of ordinary retirement; see [Node-local pools](../node-local-pools.md#service-hold-and-refill-when-nodes-equal-the-replication-factor). |
-| `storage.defaultGroupLayoutPolicy` | Overrides the cluster policy for the default PVC group only; node-local pools remain operator-owned. |
+| `storage.defaultGroupLayoutPolicy` | Overrides the cluster policy for the default PVC group only; node-local pools remain operator-owned. `storage.layoutPolicy` is its deprecated `v0.9.x` name, kept as an alias in `v0.10.0` so stored `Manual` values survive the upgrade; it is honored only when `defaultGroupLayoutPolicy` is empty, and the two must not disagree. |
 | `storage.pvcRetentionPolicy` | Controls claims on StatefulSet deletion and scale-down (`Retain` or `Delete`). |
 | `storage.capacityReservePercent` | Reserves 0–50% of advertised capacity for overhead in Auto mode. |
 | `storage.podDisruptionBudget` | One PDB for the storage tier, including node-local pools. |
@@ -97,7 +103,7 @@ identity. It does not change the workload type of the default group or Manual
 | `gateway.rpcPublicAddr` | Address peers use for the gateway identity. One shared edge config/address is safe only for one independently routed edge identity. |
 | `gateway.readinessProbe` | Overrides the default bind-only S3 TCP probe; a cluster-wide `/health` probe can withdraw all gateways during a quorum loss. |
 | `storage`/`gateway` pod template | `resources`, `nodeSelector`, `tolerations`, `affinity`, topology spread, labels, annotations, priority, security contexts, `env`, and `envFrom`. |
-| `storage`/`gateway`/pool pod extras | `initContainers` (max 16), `extraContainers` (max 16), and `extraVolumes` (max 32): standard Kubernetes containers and volumes with operator-reserved names and mounts rejected; see [Init containers, sidecars, and extra volumes](../how-to/configuration.md#init-containers-sidecars-and-extra-volumes). `GarageCluster.v1beta1` carries the same fields. |
+| `storage`/`gateway`/pool pod extras | `initContainers` (max 16), `extraContainers` (max 16), and `extraVolumes` (max 32): standard Kubernetes containers and volumes with operator-reserved names and mounts rejected; see [Init containers, sidecars, and extra volumes](../how-to/configuration.md#init-containers-sidecars-and-extra-volumes). |
 
 ### Volumes, selectors, and size growth
 

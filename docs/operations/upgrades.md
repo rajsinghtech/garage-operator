@@ -118,9 +118,19 @@ spec:
 
 Do not change the image, volume topology, replica count, and replication factor in one unreviewed edit. Watch `StorageRolloutReady`, `StorageTopologyReady`, `NodeLocalPoolsReady`, and the Garage health conditions after each change.
 
+### Upgrading from v0.9.x to v0.10.0
+
+Running clusters keep running: `v1beta2` is the `GarageCluster` storage version, and the conversion webhook stays in place. Update manifests and GitOps definitions that still use any of the following:
+
+- `apiVersion: garage.rajsingh.info/v1beta1` on a `GarageCluster`. That version is `served: false` since `v0.10.0`; switch to `v1beta2`.
+- `spec.storage.layoutPolicy`. It is kept as a deprecated alias of `spec.storage.defaultGroupLayoutPolicy`, so stored `Manual` policies survive the upgrade. Rename it in manifests when convenient.
+- Removed fields that never had an effect: `GarageAdminToken` `spec.name`, `spec.expiresAt`, `spec.neverExpires` (delete `neverExpires: true` from older samples), `security.tls`, `layoutManagement.minNodesHealthy`, `discovery.consul.caCert`, `publicEndpoint` `ExternalIP`/`Headless` and `externalIP`, `clusterRef.kubeConfigSecretRef`, and `GarageReferenceGrant` `kind: GarageAdminToken`. `GarageKey.spec.neverExpires` is unchanged.
+
+`spec.role` is new and optional; the webhook defaults it. It may switch between `Storage` and `Unified` when `spec.gateway` is added or removed (set `spec.role` in the same update), while `EdgeGateway` and `ManagementHandle` are immutable. The `garageclusters` CRD shrank by about 61% and now fits under the 262,144-byte `kubectl apply` annotation limit. Before-and-after YAML is in the [migration guide](https://github.com/rajsinghtech/garage-operator/blob/main/MIGRATION.md#upgrading-from-v09x-to-v0100).
+
 ## v1beta1 to v1beta2
 
-Existing v1beta1 `GarageCluster` resources continue to work through conversion. New manifests should move from:
+Since `v0.10.0`, `GarageCluster` `v1beta1` is no longer served, so every `GarageCluster` manifest must be `v1beta2`. Move from:
 
 ```yaml
 spec:

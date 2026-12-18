@@ -6,7 +6,8 @@ This matrix describes the current release line and the boundaries verified by th
 
 | Component | Supported / tested boundary | Notes |
 | --- | --- | --- |
-| Operator `v0.9.x` | Current release line (first release `v0.9.0`) | Chart and image version `v0.9.10` in this repository |
+| Operator `v0.10.x` | Current release line (first release `v0.10.0`) | `GarageCluster` is served only as `v1beta2` |
+| Operator `v0.9.x` | Previous release line (`v0.9.0` to `v0.9.10`) | Serves `GarageCluster` `v1beta1` |
 | Kubernetes | `1.25+` ordinary shapes | `nodeLocalPools` require `1.27+` scheduling gates |
 | Garage | `v2.0.0` to latest `v2.x` | `/v2` Admin API only; Garage `0.x`, `1.x` and `3.x` are unsupported, and the webhooks warn when `spec.image` is tagged with one of them |
 | Garage CI images | `v2.6.0` (operator default; Ginkgo core and topology suites), `v2.4.1` (upgrade lane; Admin API contract), `v2.0.0` (floor lane; Admin API contract) | Digest-pinned in the workflows and e2e scripts. The upgrade lane keeps `v2.4.1`, the default of the released chart it upgrades from, so the upgrade does not also change the Garage version under test. v2.0.0 is the only v2.0.x release. A nightly canary also runs the core path on a build of Garage's `main-v2` branch and is informational, not a merge gate |
@@ -74,7 +75,7 @@ rejects or drops the field and the StatefulSet update fails visibly.
 
 ## API compatibility
 
-`GarageCluster.v1beta1` remains served for conversion and legacy clients but is deprecated. New tier-based, node-local, and management-handle manifests should use `v1beta2`. Other operator CRDs are `v1beta1`.
+Since `v0.10.0`, `GarageCluster` is served only as `v1beta2`. `v1beta1` is kept in the CRD as an unserved stub, with the conversion webhook, so stored objects still convert on upgrade, but `v1beta1` `GarageCluster` requests are rejected. Other operator CRDs are `v1beta1`.
 
 ## Feature notes
 

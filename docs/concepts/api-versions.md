@@ -27,7 +27,7 @@ Manual storage and Manual gateways do not expose a controllable `/scale` group. 
 
 ## Webhook requirement
 
-Conversion and validation require the webhook Service and its certificate. Install cert-manager before the chart, wait for the webhook endpoints, and do not disable webhooks when v1beta1 objects, node-local pools, PVC-backed storage, or prepared deletion are in use.
+Conversion and validation require the webhook Service and its certificate. Install cert-manager before the chart, wait for the webhook endpoints, and do not disable webhooks when objects stored at an older version, node-local pools, PVC-backed storage, or prepared deletion are in use.
 
 ## Garage compatibility
 

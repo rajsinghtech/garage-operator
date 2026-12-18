@@ -139,7 +139,7 @@ spec:
       name: garage-admin-token
       key: admin-token
   storage:
-    layoutPolicy: Manual
+    defaultGroupLayoutPolicy: Manual
     replicas: 0
     nodeLocalPools:
       - name: local-700

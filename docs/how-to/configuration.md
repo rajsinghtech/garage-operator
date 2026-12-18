@@ -465,10 +465,9 @@ is an ordinary pod-template update and uses the same one-identity-at-a-time
 rollout as an image change. The hash is computed over the decoded containers, so
 reordering JSON keys or changing whitespace does not cause a rollout.
 
-!!! warning "v1beta1 clients and downgrades"
-    `GarageCluster.v1beta1` carries the same three fields and converts them
-    without loss, including a v1beta1 write that does not touch them. A client that
-    sends a v1beta1 object *without* the fields clears them. If you downgrade the
+!!! warning "Downgrades"
+    Since `v0.10.0`, `GarageCluster` `v1beta1` is no longer served, so clients
+    write these fields through `v1beta2`. If you downgrade the
     operator to a version that predates these fields, its older schema prunes them
     from newly written objects, and running pods keep their extras until the next
     pod-template change.

@@ -25,8 +25,9 @@ replica change, and replication-factor migration in one unreviewed update.
 
 ## v1beta1 to v1beta2
 
-Existing `GarageCluster` v1beta1 objects remain served through the conversion
-webhook. New manifests should use the tier-based v1beta2 shape:
+Since `v0.10.0`, `GarageCluster` `v1beta1` is no longer served (`served: false`).
+Stored clusters are unaffected because `v1beta2` is the storage version, but
+`v1beta1` manifests must move to the tier-based v1beta2 shape:
 
 ```yaml
 # legacy v1beta1
@@ -47,8 +48,9 @@ conversion payload. A v1beta1 client cannot edit that hidden gateway tier.
 Node-local pools, management handles, and other v1beta2-only fields likewise
 require v1beta2 clients.
 
-Install cert-manager and keep conversion webhooks enabled while both versions
-are served. Do not disable webhooks during this migration.
+Install cert-manager and keep the conversion webhook enabled: it still converts
+objects stored at `v1beta1` during CRD upgrades. Do not disable webhooks during
+this migration.
 
 ## Storage topology migration
 

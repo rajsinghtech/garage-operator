@@ -61,12 +61,12 @@ Admission webhooks reject unsafe edits. Status conditions and Prometheus metrics
 
 ## Support boundary
 
-The current release line is `v0.9.x`. The operator needs Garage `v2.0.0` or newer, because it uses Garage's `/v2` Admin API. When you don't set an image, you get the digest-pinned Garage `v2.6.0` that CI tests. Check the [compatibility matrix](reference/compatibility.md) before choosing a different one.
+The current release line is `v0.10.x`. The operator needs Garage `v2.0.0` or newer, because it uses Garage's `/v2` Admin API. When you don't set an image, you get the digest-pinned Garage `v2.6.0` that CI tests. Check the [compatibility matrix](reference/compatibility.md) before choosing a different one.
 
 Kubernetes `1.25` or newer works for ordinary clusters. Node-local pools need `1.27` or newer, a cluster-scoped operator install, admission and conversion webhooks, leader election, and a workload namespace that allows the HostPath volumes they use.
 
-!!! warning "Some CRD fields are accepted but don't do anything"
-    Older CRD versions still accept a few fields that the operator now ignores, rejects or warns about. The [custom-resource reference](reference/custom-resources.md) marks which are which. If a page and the generated schema disagree, the schema is right.
+!!! note "Upgrading from v0.9.x"
+    `v0.10.0` stops serving `GarageCluster` `v1beta1`, renames `spec.storage.layoutPolicy` to `spec.storage.defaultGroupLayoutPolicy` (the old name stays as a deprecated alias), adds an optional `spec.role`, and removes fields that never had an effect. Running clusters keep running; only manifests that still use the old API or fields need edits. See [Upgrading from v0.9.x to v0.10.0](https://github.com/rajsinghtech/garage-operator/blob/main/MIGRATION.md#upgrading-from-v09x-to-v0100).
 
 ## Project links
 

@@ -4,13 +4,227 @@ Notes for moving between operator releases and API versions. For the upgrade pro
 
 | If you... | Read |
 | --- | --- |
+| Are upgrading from `v0.9.x` to `v0.10.0` | [Upgrading from v0.9.x to v0.10.0](#upgrading-from-v09x-to-v0100) |
 | Still use `GarageBucket` `v1alpha1` | [v1alpha1 deprecation](#garagebucket-v1alpha1-deprecation-not-served-since-v0100) (not served since v0.10.0) |
 | Let other namespaces reference your cluster | [bucketScope change in v0.9.1](#security-fix-garagereferencegrant-bucketscope-v091) |
 | Use or plan node-local pools | [Node-local pools](#node-local-pools-v070) |
 | Override `GARAGE_RPC_SECRET` or `GARAGE_CONFIG_FILE` | [Reserved Garage environment variables](#reserved-garage-environment-variables-v070) |
 | Run gateways, or two separate storage and gateway clusters | [Gateway tier](#gateway-tier-v05x-and-later), [v1beta2 GarageCluster](#v1beta2-garagecluster-unified-storage--gateway-tiers-issue-166) |
-| Have v1beta1 `GarageCluster` manifests | [TL;DR for existing v1beta1 users](#tldr-for-existing-v1beta1-users) |
+| Have v1beta1 `GarageCluster` manifests | [GarageCluster v1beta1 is no longer served](#garagecluster-v1beta1-is-no-longer-served) (since v0.10.0) |
 | Are on `v1alpha1` resources from before v0.5 | [v1alpha1 → v1beta1](#v1alpha1--v1beta1) |
+
+## Upgrading from v0.9.x to v0.10.0
+
+Running clusters keep running across this upgrade. `v1beta2` has been the
+`GarageCluster` storage version since before `v0.9.0`, so clusters in etcd are
+already stored as `v1beta2`, and the `/convert` conversion webhook stays in
+place. What changes is what you can *send*: manifests and GitOps definitions
+that still use the `v1beta1` `GarageCluster` API or one of the removed fields
+below fail on their next apply until you update them.
+
+| Change | What you need to do |
+| --- | --- |
+| `GarageCluster` `v1beta1` is no longer served | Change `apiVersion: garage.rajsingh.info/v1beta1` to `v1beta2` in `GarageCluster` manifests and rewrite flat fields as tiers |
+| `spec.storage.layoutPolicy` renamed to `spec.storage.defaultGroupLayoutPolicy` | Optional in `v0.10.0` (the old name is kept as a deprecated alias); rename it in your manifests |
+| New `spec.role` on `GarageCluster` | Nothing. It is optional and defaulted by the webhook. It may switch between `Storage` and `Unified`; `EdgeGateway` and `ManagementHandle` are immutable |
+| Dead, no-op, and always-rejected fields removed | Delete them from manifests; none of them ever had an effect |
+| `garageclusters` CRD is ~61% smaller | Nothing. `kubectl apply` now works on the CRD itself |
+| `GarageBucket` `v1alpha1` is no longer served | See [GarageBucket `v1alpha1` deprecation](#garagebucket-v1alpha1-deprecation-not-served-since-v0100) |
+
+### `GarageCluster` `v1beta1` is no longer served
+
+From `v0.10.0`, `garage.rajsingh.info/v1beta1` on `GarageCluster` is
+`served: false`. The version entry stays in the CRD as an unserved stub, with
+the conversion webhook, so Kubernetes accepts the CRD upgrade on clusters whose
+`status.storedVersions` still lists `v1beta1` and can still decode any object
+stored in that version. Requests to the `v1beta1` endpoint, including
+`kubectl get garageclusters.v1beta1.garage.rajsingh.info`, are rejected.
+
+Stored clusters are not rewritten or deleted. Only clients that send
+`v1beta1` `GarageCluster` manifests need to change. `GarageBucket`,
+`GarageKey`, `GarageNode`, `GarageAdminToken`, `GarageReferenceGrant`, and
+`GarageReplication` stay on `v1beta1`; that version is unchanged.
+
+Before (`v0.9.x` storage cluster):
+
+```yaml
+apiVersion: garage.rajsingh.info/v1beta1
+kind: GarageCluster
+metadata:
+  name: garage
+spec:
+  replicas: 3
+  replication:
+    factor: 3
+  storage:
+    metadata: { size: 10Gi }
+    data: { size: 100Gi }
+```
+
+After (`v0.10.0`):
+
+```yaml
+apiVersion: garage.rajsingh.info/v1beta2
+kind: GarageCluster
+metadata:
+  name: garage
+spec:
+  replication:
+    factor: 3
+  storage:
+    replicas: 3
+    metadata: { size: 10Gi }
+    data: { size: 100Gi }
+```
+
+A `v1beta1` edge gateway (`gateway: true`, `connectTo`, `replicas: N`) becomes
+a `v1beta2` edge gateway with `spec.gateway.replicas: N` and `spec.connectTo`.
+The field mapping is in
+[v1beta2 GarageCluster](#v1beta2-garagecluster-unified-storage--gateway-tiers-issue-166).
+
+Find manifests to update before you upgrade:
+
+```bash
+# In your GitOps repository
+grep -rn -A1 'kind: GarageCluster' . | grep 'v1beta1'
+```
+
+### `spec.storage.layoutPolicy` → `spec.storage.defaultGroupLayoutPolicy`
+
+In `v0.9.x`, `spec.storage.layoutPolicy` overrode the cluster-level
+`spec.layoutPolicy` for the default StatefulSet/PVC storage group only. In
+`v0.10.0` that field is named `spec.storage.defaultGroupLayoutPolicy`.
+
+The old name is **kept as a deprecated alias** in `v0.10.0`. Without it, the
+new CRD schema would prune `spec.storage.layoutPolicy: Manual` from stored
+clusters during the upgrade, and those clusters would silently fall back to
+`Auto`. The alias is honored when `defaultGroupLayoutPolicy` is empty, and
+admission rejects setting both names to different values. Existing clusters
+therefore keep their `Manual` policy across the upgrade with no action.
+
+Update manifests at your convenience:
+
+Before (`v0.9.x`):
+
+```yaml
+spec:
+  layoutPolicy: Auto
+  storage:
+    layoutPolicy: Manual   # deprecated alias
+    replicas: 0
+```
+
+After (`v0.10.0`):
+
+```yaml
+spec:
+  layoutPolicy: Auto
+  storage:
+    defaultGroupLayoutPolicy: Manual
+    replicas: 0
+```
+
+The cluster-level `spec.layoutPolicy` is unchanged. To move a stored cluster
+off the alias, set `defaultGroupLayoutPolicy` to the same value and remove
+`spec.storage.layoutPolicy`.
+
+### `spec.role`
+
+`GarageCluster` gains an optional `spec.role` with four values, one per
+topology shape:
+
+| `spec.role` | Shape |
+| --- | --- |
+| `Storage` | `spec.storage` without `spec.gateway` or `spec.connectTo` |
+| `Unified` | `spec.storage` and `spec.gateway`, without `spec.connectTo` |
+| `EdgeGateway` | `spec.gateway` and `spec.connectTo`, without `spec.storage` |
+| `ManagementHandle` | `spec.connectTo` only, without `spec.storage` or `spec.gateway` |
+
+You don't need to set it. The mutating webhook fills it in from the tiers on
+create and update, so existing clusters get their role on their next update.
+A `role` must match the configured tiers; admission rejects a mismatch and
+names the role that fits.
+
+Once set, `spec.role` may still change between `Storage` and `Unified`. That
+is how an existing storage cluster adds `spec.gateway` to become unified, or
+removes it to go back to storage-only. When you add or remove `spec.gateway`
+on a cluster that has a role, set `spec.role` to the new shape in the same
+update (`Unified` when adding the gateway, `Storage` when removing it). If
+you leave the old role in place, admission rejects the update because the
+role no longer matches the tiers. A cluster that has no `spec.role` yet gets
+the matching role from the webhook instead.
+
+`EdgeGateway` and `ManagementHandle` are immutable: they can't change to or
+from another role. A `spec.role` that is set can't be cleared, either. To move
+a cluster to or from an edge gateway or management handle, create a new
+`GarageCluster`.
+
+Setting `role` explicitly is useful as documentation in GitOps, because a
+manifest that declares the wrong role is rejected.
+
+### Removed fields
+
+These fields were dead, no-ops, or always rejected by admission. They are
+removed from the `v0.10.0` schemas, so a manifest that still sets one is
+rejected by server-side apply (or has the field pruned with a warning by
+client-side apply). Stored objects lose the field the next time they are
+written. None of them changed operator behavior, so removing them is safe.
+
+| Resource | Removed field | `v0.9.x` behavior | Action |
+| --- | --- | --- | --- |
+| `GarageAdminToken` | `spec.name`, `spec.expiresAt` | Rejected by admission | Delete the line |
+| `GarageAdminToken` | `spec.neverExpires` | No effect; static tokens never expire | Delete the line (older samples included `neverExpires: true`) |
+| `GarageAdminToken` | `status.expiresAt` | Always empty | None |
+| `GarageCluster` | `spec.security.tls` | Rejected; Garage removed `rpc_tls` | Delete the block |
+| `GarageCluster` | `spec.layoutManagement.minNodesHealthy` | No-op, warned as deprecated | Delete the line |
+| `GarageCluster` | `spec.discovery.consul.caCert` | Rejected; Garage reads `ca_cert` as a file path | Delete the line; use `discovery.consul.caCertSecretRef`, which is unchanged |
+| `GarageCluster` | `spec.publicEndpoint.type: ExternalIP` / `Headless`, `spec.publicEndpoint.externalIP` | Rejected or unsupported | Use `LoadBalancer` or `NodePort` |
+| `GarageCluster`, `GarageBucket`, `GarageKey`, `GarageNode`, `GarageAdminToken`, `GarageReplication` | `clusterRef.kubeConfigSecretRef` (including `connectTo.clusterRef` and `GarageNode.spec.remoteClusterRef`) | Rejected; reserved for a remote-client integration that was never built | Delete the line |
+| `GarageKey` | `status.effectivePermissions` | Never populated | Use `status.buckets` |
+| `GarageReferenceGrant` | `spec.from[].kind: GarageAdminToken` | Admin tokens are namespace-local and never used a grant | Remove that `from` entry |
+
+`GarageKey.spec.neverExpires` and `GarageKey.spec.expiresAt` are **not**
+removed. Only the `GarageAdminToken` fields of those names are gone.
+
+Before (older `GarageAdminToken` sample):
+
+```yaml
+apiVersion: garage.rajsingh.info/v1beta1
+kind: GarageAdminToken
+metadata:
+  name: admin-bootstrap
+spec:
+  clusterRef:
+    name: garage
+  neverExpires: true
+  secretTemplate:
+    name: garage-admin-bootstrap
+```
+
+After:
+
+```yaml
+apiVersion: garage.rajsingh.info/v1beta1
+kind: GarageAdminToken
+metadata:
+  name: admin-bootstrap
+spec:
+  clusterRef:
+    name: garage
+  secretTemplate:
+    name: garage-admin-bootstrap
+```
+
+### Smaller `garageclusters` CRD
+
+Dropping the served `v1beta1` `GarageCluster` schema and the dead fields
+shrinks the `garageclusters` CRD by about 61%, from 662,776 to 259,883 bytes
+of JSON. It now fits under Kubernetes' 262,144-byte limit for the
+`kubectl.kubernetes.io/last-applied-configuration` annotation, so plain
+`kubectl apply -f` works on the CRD. On `v0.9.x` the same command failed with
+`metadata.annotations: Too long`, and installs had to use
+`kubectl apply --server-side` or `kubectl create`/`replace`. Server-side apply
+still works.
 
 ## GarageBucket `v1alpha1` deprecation (not served since v0.10.0)
 
@@ -304,20 +518,25 @@ quorum timeouts.
 
 ## TL;DR for existing v1beta1 users
 
-**You do not need to migrate anything.** Existing v1beta1 GarageCluster
-manifests keep working without edits. The operator now serves two API
-versions:
+**Since `v0.10.0`, `GarageCluster` `v1beta1` is no longer served.** Rewrite
+`v1beta1` `GarageCluster` manifests as `v1beta2`; see
+[Upgrading from v0.9.x to v0.10.0](#upgrading-from-v09x-to-v0100). Stored
+clusters are unaffected because `v1beta2` is the storage version, and the
+unserved `v1beta1` stub plus the conversion webhook stay in the CRD for
+upgrade compatibility.
 
-- **`garage.rajsingh.info/v1beta1`** — your existing manifests. Deprecated
-  but still served in this release. A conversion webhook upgrades reads into
-  v1beta2 before the controller sees them.
-- **`garage.rajsingh.info/v1beta2`** — the new tier-based schema
-  (`spec.storage`, `spec.gateway`). Use this for new manifests when you want
-  to take advantage of the unified single-CR pattern (storage and gateway
-  tiers managed together).
+Through `v0.9.x`, `v1beta1` was deprecated but still served, and a conversion
+webhook translated it to `v1beta2` in both directions. The notes below describe
+that behavior for anyone still on `v0.9.x`:
 
-These v1beta1-native scenarios round-trip directly through the conversion
-webhook:
+- **`garage.rajsingh.info/v1beta1`** — deprecated, served through `v0.9.x`,
+  `served: false` since `v0.10.0`.
+- **`garage.rajsingh.info/v1beta2`** — the tier-based schema
+  (`spec.storage`, `spec.gateway`) and the only served `GarageCluster`
+  version since `v0.10.0`.
+
+On `v0.9.x`, these v1beta1-native scenarios round-tripped directly through
+the conversion webhook:
 
 1. v1beta1 storage cluster (`spec.gateway: false`, `spec.replicas`, `spec.storage`)
 2. v1beta1 edge gateway (`spec.gateway: true`, `spec.connectTo`, `spec.replicas`)
@@ -435,8 +654,10 @@ The webhook rejects any CR that does not match one of these four shapes.
 
 ### Manual layout + GarageNode users (issue #173)
 
-`GarageNode` stays on v1beta1; the conversion webhook handles your existing
-v1beta1 parent transparently. No edits required.
+`GarageNode` stays on v1beta1. On `v0.9.x` the conversion webhook handled an
+existing v1beta1 parent transparently; since `v0.10.0` the parent must be
+`v1beta2`.
+
 
 If you do write the parent as v1beta2, apply the rename table above and add a
 `spec.storage` block. Set `spec.storage.replicas: 0` explicitly and omit its
@@ -532,6 +753,12 @@ Now apply the combined CR:
 kubectl apply -f garage-combined.yaml
 ```
 
+Since `v0.10.0`, if the existing storage cluster already has
+`spec.role: Storage`, set `spec.role: Unified` in `garage-combined.yaml`
+alongside the new `spec.gateway`. Otherwise admission rejects the update,
+because `role: Storage` doesn't allow `spec.gateway`. If the cluster has no
+`spec.role` yet, the webhook sets `Unified` for you.
+
 After the operator reconciles, you should see:
 
 - `kubectl -n $NAMESPACE get garagenode -l garage.rajsingh.info/cluster=garage,garage.rajsingh.info/tier=storage`
@@ -553,10 +780,13 @@ remove untagged roles owned by the deleted edge CR's different Kubernetes UID.
 
 ### Rollback
 
-The current operator still serves v1beta1 through its conversion webhook and
-accepts the two-CR topology. To return to it, reverse the same serialized
+Through `v0.9.x` the operator still served v1beta1 through its conversion
+webhook; since `v0.10.0` it does not, so a recreated edge gateway CR must be
+`v1beta2`. The operator still accepts the two-CR topology. To return to it, reverse the same serialized
 process: scale the unified gateway tier to zero, wait for its exact roles and
-layout history to retire, remove `spec.gateway` from the storage CR, wait for
+layout history to retire, remove `spec.gateway` from the storage CR (since
+`v0.10.0`, also set `spec.role: Storage` if the cluster has
+`spec.role: Unified`), wait for
 the sibling Service to disappear, and then recreate the edge gateway CR. Do not
 run both gateway owners at once.
 
