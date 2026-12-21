@@ -440,9 +440,23 @@ func (c *nodeLocalPoolPrerequisiteChecker) checkSchedulerSchedulingGate(
 			continue
 		}
 		if condition.Status == corev1.ConditionFalse && condition.Reason == corev1.PodReasonSchedulingGated {
-			if condition.LastTransitionTime.IsZero() ||
-				condition.LastTransitionTime.Time.Before(probe.CreationTimestamp.Time) ||
-				now.Sub(condition.LastTransitionTime.Time) >= nodeLocalPoolSchedulerProbeTimeout {
+			// The API server, not kube-scheduler, stamps
+			// PodScheduled=False/SchedulingGated when a gated Pod is admitted.
+			// Through Kubernetes 1.30 it sets no lastTransitionTime
+			// (pkg/registry/core/pod/strategy.go
+			// applyWaitingForSchedulingGatesCondition, v1.28.4 lines 673-692;
+			// applySchedulingGatedCondition, v1.30.0 lines 745-763); 1.31+
+			// routes it through podutil.UpdatePodCondition, which sets one.
+			// Anchor timestamp-less evidence to the probe Pod's
+			// API-server creationTimestamp, which is written in the same admission.
+			// A missing timestamp therefore stays bounded by the probe age check
+			// above instead of being rejected as stale (#776).
+			observedAt := condition.LastTransitionTime.Time
+			if observedAt.IsZero() {
+				observedAt = probe.CreationTimestamp.Time
+			}
+			if observedAt.Before(probe.CreationTimestamp.Time) ||
+				now.Sub(observedAt) >= nodeLocalPoolSchedulerProbeTimeout {
 				if deleteErr := c.deleteNodeLocalPoolSchedulerProbe(ctx, probe); deleteErr != nil {
 					return unknownNodeLocalPoolCapability(fmt.Sprintf(
 						"probe Pod %s/%s has stale or unbounded SchedulingGated evidence and cleanup failed: %v",
@@ -462,7 +476,7 @@ func (c *nodeLocalPoolPrerequisiteChecker) checkSchedulerSchedulingGate(
 			}
 			return NodeLocalPoolPrerequisiteResult{
 				Supported:          true,
-				evidenceObservedAt: condition.LastTransitionTime.Time,
+				evidenceObservedAt: observedAt,
 			}
 		}
 		if deleteErr := c.deleteNodeLocalPoolSchedulerProbe(ctx, probe); deleteErr != nil {
