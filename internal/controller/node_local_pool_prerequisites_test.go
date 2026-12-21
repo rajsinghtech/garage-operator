@@ -955,3 +955,160 @@ func TestUnsupportedDesiredOnlyNodeLocalPoolCanFinalize(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestNodeLocalPoolSchedulerProbeAcceptsSchedulingGatedWithoutTransitionTime covers
+// #776: Kubernetes 1.27-1.30 API servers write the gated probe's
+// PodScheduled=False/SchedulingGated condition with lastTransitionTime null.
+func TestNodeLocalPoolSchedulerProbeAcceptsSchedulingGatedWithoutTransitionTime(t *testing.T) {
+	t.Parallel()
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	subject := prerequisiteTestCluster(membershipTestNamespace, "null-transition", "null-transition-uid")
+	createdAt := time.Date(2026, time.December, 21, 10, 16, 0, 0, time.UTC)
+
+	// stampGatedAsKubernetes128 reproduces the condition exactly as reported in
+	// #776: type, status, reason and message set, lastProbeTime and
+	// lastTransitionTime null.
+	stampGatedAsKubernetes128 := func(pod *corev1.Pod, created time.Time) {
+		pod.CreationTimestamp = metav1.NewTime(created)
+		pod.Status.Phase = corev1.PodPending
+		pod.Status.Conditions = []corev1.PodCondition{{
+			Type: corev1.PodScheduled, Status: corev1.ConditionFalse,
+			Reason:  corev1.PodReasonSchedulingGated,
+			Message: "Scheduling is blocked due to non-empty scheduling gates",
+		}}
+	}
+
+	newChecker := func(
+		t *testing.T,
+		persisted *corev1.Pod,
+		stampCreated func(*corev1.Pod),
+		now time.Time,
+	) (*nodeLocalPoolPrerequisiteChecker, client.Client) {
+		t.Helper()
+		builder := fake.NewClientBuilder().WithScheme(scheme)
+		if persisted != nil {
+			builder = builder.WithObjects(persisted)
+		}
+		stored := builder.Build()
+		probeClient := &createInterceptClient{Client: stored, create: func(
+			ctx context.Context, object client.Object, opts ...client.CreateOption,
+		) error {
+			if _, ok := object.(*appsv1.DaemonSet); ok {
+				return nil
+			}
+			if pod, ok := object.(*corev1.Pod); ok && stampCreated != nil {
+				stampCreated(pod)
+			}
+			return stored.Create(ctx, object, opts...)
+		}}
+		checker := NewNodeLocalPoolPrerequisiteChecker(probeClient, stored, serverVersionFunc(func() (*version.Info, error) {
+			return &version.Info{Major: "1", Minor: "28", GitVersion: "v1.28.4"}, nil
+		})).(*nodeLocalPoolPrerequisiteChecker)
+		checker.now = func() time.Time { return now }
+		checker.evidenceTTL = time.Minute
+		return checker, stored
+	}
+	probeGone := func(t *testing.T, stored client.Client) {
+		t.Helper()
+		key := client.ObjectKeyFromObject(nodeLocalPoolSchedulingGatePodProbe(subject))
+		if err := stored.Get(context.Background(), key, &corev1.Pod{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("scheduler probe Pod was not cleaned up: %v", err)
+		}
+	}
+
+	t.Run("accepts a freshly created probe whose gated condition has a null lastTransitionTime", func(t *testing.T) {
+		checker, stored := newChecker(t, nil, func(pod *corev1.Pod) {
+			stampGatedAsKubernetes128(pod, createdAt)
+		}, createdAt.Add(time.Second))
+		result := checker.Check(context.Background(), subject)
+		if !result.Supported {
+			t.Fatalf("Kubernetes 1.28 SchedulingGated evidence without lastTransitionTime was rejected: %+v", result)
+		}
+		probeGone(t, stored)
+		cached := checker.evidence[subject.Namespace]
+		if !cached.observedAt.Equal(createdAt) || !cached.expiresAt.Equal(createdAt.Add(time.Minute)) {
+			t.Fatalf("timestamp-less evidence was not anchored to the probe creationTimestamp: %#v", cached)
+		}
+	})
+
+	t.Run("accepts an adopted probe whose gated condition has a null lastTransitionTime", func(t *testing.T) {
+		persisted := nodeLocalPoolSchedulingGatePodProbe(subject)
+		stampGatedAsKubernetes128(persisted, createdAt)
+		checker, stored := newChecker(t, persisted, nil, createdAt.Add(5*time.Second))
+		if result := checker.Check(context.Background(), subject); !result.Supported {
+			t.Fatalf("persisted Kubernetes 1.28 SchedulingGated evidence without lastTransitionTime was rejected: %+v", result)
+		}
+		probeGone(t, stored)
+	})
+
+	t.Run("still accepts a gated condition with a non-zero lastTransitionTime", func(t *testing.T) {
+		transitionedAt := createdAt.Add(2 * time.Second)
+		checker, stored := newChecker(t, nil, func(pod *corev1.Pod) {
+			pod.CreationTimestamp = metav1.NewTime(createdAt)
+			pod.Status.Conditions = []corev1.PodCondition{{
+				Type: corev1.PodScheduled, Status: corev1.ConditionFalse,
+				Reason: corev1.PodReasonSchedulingGated, LastTransitionTime: metav1.NewTime(transitionedAt),
+			}}
+		}, createdAt.Add(3*time.Second))
+		if result := checker.Check(context.Background(), subject); !result.Supported {
+			t.Fatalf("timestamped SchedulingGated evidence was rejected: %+v", result)
+		}
+		probeGone(t, stored)
+		if cached := checker.evidence[subject.Namespace]; !cached.observedAt.Equal(transitionedAt) {
+			t.Fatalf("timestamped evidence was not anchored to lastTransitionTime: %#v", cached)
+		}
+	})
+
+	t.Run("still deletes a timestamp-less probe that exceeded the probe timeout", func(t *testing.T) {
+		persisted := nodeLocalPoolSchedulingGatePodProbe(subject)
+		stampGatedAsKubernetes128(persisted, createdAt)
+		checker, stored := newChecker(t, persisted, nil, createdAt.Add(nodeLocalPoolSchedulerProbeTimeout+time.Second))
+		result := checker.Check(context.Background(), subject)
+		if result.Supported || result.Reason != garagev1beta1.ReasonNodeLocalPoolSchedulingGateProbePending ||
+			!strings.Contains(result.Message, "stale") {
+			t.Fatalf("stale timestamp-less probe was accepted: %+v", result)
+		}
+		probeGone(t, stored)
+	})
+
+	negative := []struct {
+		name       string
+		conditions []corev1.PodCondition
+		reason     string
+	}{
+		{
+			name: "PodScheduled=True",
+			conditions: []corev1.PodCondition{{
+				Type: corev1.PodScheduled, Status: corev1.ConditionTrue,
+			}},
+			reason: garagev1beta1.ReasonNodeLocalPoolSchedulingGatesUnavailable,
+		},
+		{
+			name: "PodScheduled=False with reason Unschedulable",
+			conditions: []corev1.PodCondition{{
+				Type: corev1.PodScheduled, Status: corev1.ConditionFalse,
+				Reason: corev1.PodReasonUnschedulable,
+			}},
+			reason: garagev1beta1.ReasonNodeLocalPoolSchedulingGatesUnavailable,
+		},
+		{
+			name:   "no PodScheduled condition yet",
+			reason: garagev1beta1.ReasonNodeLocalPoolSchedulingGateProbePending,
+		},
+	}
+	for _, tc := range negative {
+		t.Run("still rejects "+tc.name, func(t *testing.T) {
+			checker, _ := newChecker(t, nil, func(pod *corev1.Pod) {
+				pod.CreationTimestamp = metav1.NewTime(createdAt)
+				pod.Status.Conditions = tc.conditions
+			}, createdAt.Add(time.Second))
+			result := checker.Check(context.Background(), subject)
+			if result.Supported || result.Reason != tc.reason {
+				t.Fatalf("unexpected result for %s: %+v", tc.name, result)
+			}
+		})
+	}
+}
