@@ -61,10 +61,6 @@ const (
 	defaultS3Region        = "garage"
 	defaultAppName         = "garage"
 
-	// envGarageNodeHost is the name of the env var Garage reads at startup to
-	// learn its own externally-routable host (set from the pod IP via downward API).
-	envGarageNodeHost = "GARAGE_NODE_HOST"
-
 	// Garage, by default looks for a config file at /etc/garage.toml
 	// Exposing the config map there is not possible without a subPath mount, meaning
 	// changes to the configmap would not be propagated to existing pods.

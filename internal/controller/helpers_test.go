@@ -1750,10 +1750,10 @@ func TestBuildGaragePodSpec_UserEnv(t *testing.T) {
 	userEnv := []corev1.EnvVar{
 		{Name: "GARAGE_ALLOW_WORLD_READABLE_SECRETS", Value: annotationTrue},
 		{Name: "MY_EXTRA", Value: "user-supplied-value"},
-		// Intentional override: user re-declares GARAGE_NODE_HOST. Since user env
-		// is appended AFTER the built-in, this entry must appear after the
+		// Intentional override: user re-declares the built-in RUST_LOG. Since user
+		// env is appended AFTER the built-ins, this entry must appear after the
 		// built-in in the resulting container.Env slice.
-		{Name: envGarageNodeHost, Value: "overridden.example"},
+		{Name: "RUST_LOG", Value: "garage=debug"},
 	}
 	userEnvFrom := []corev1.EnvFromSource{
 		{Prefix: "CUSTOM_", SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "my-secret"}}},
@@ -1762,6 +1762,7 @@ func TestBuildGaragePodSpec_UserEnv(t *testing.T) {
 
 	spec := buildGaragePodSpec(PodSpecConfig{
 		Image:   defaultGarageImage,
+		Logging: &garagev1beta2.LoggingConfig{Level: "garage=info"},
 		Env:     userEnv,
 		EnvFrom: userEnvFrom,
 	}, nil, nil, nil)
@@ -1792,19 +1793,19 @@ func TestBuildGaragePodSpec_UserEnv(t *testing.T) {
 	// the built-in so the runtime resolves to the user value.
 	var builtInIdx, overrideIdx = -1, -1
 	for i, e := range c.Env {
-		if e.Name == envGarageNodeHost {
-			if e.ValueFrom != nil && builtInIdx == -1 {
+		if e.Name == "RUST_LOG" {
+			if e.Value == "garage=info" && builtInIdx == -1 {
 				builtInIdx = i
-			} else if e.Value == "overridden.example" {
+			} else if e.Value == "garage=debug" {
 				overrideIdx = i
 			}
 		}
 	}
 	if builtInIdx == -1 {
-		t.Errorf("built-in GARAGE_NODE_HOST (fieldRef) missing")
+		t.Errorf("built-in RUST_LOG missing")
 	}
 	if overrideIdx == -1 {
-		t.Errorf("user override GARAGE_NODE_HOST missing")
+		t.Errorf("user override RUST_LOG missing")
 	}
 	if builtInIdx != -1 && overrideIdx != -1 && overrideIdx <= builtInIdx {
 		t.Errorf("user override at index %d must appear AFTER built-in at index %d", overrideIdx, builtInIdx)

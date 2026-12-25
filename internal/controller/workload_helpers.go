@@ -503,10 +503,10 @@ func buildGaragePodSpec(
 	volumeMounts []corev1.VolumeMount,
 	containerPorts []corev1.ContainerPort,
 ) corev1.PodSpec {
-	env := []corev1.EnvVar{{
-		Name:      envGarageNodeHost,
-		ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "status.podIP"}},
-	}}
+	// Only env vars Garage actually reads are injected here. Garage learns its
+	// advertised address from rpc_public_addr in the rendered TOML
+	// (upstream src/rpc/system.rs:974-997), not from any environment variable.
+	var env []corev1.EnvVar
 	if l := cfg.Logging; l != nil {
 		if l.Level != "" {
 			env = append(env, corev1.EnvVar{Name: "RUST_LOG", Value: l.Level})
