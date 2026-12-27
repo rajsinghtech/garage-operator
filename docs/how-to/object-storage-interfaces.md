@@ -141,6 +141,17 @@ instead, so upgrading the operator before COSI keeps `ReadOnly` and
 `WriteOnly` grants as they are. Finalizer and annotation writes are
 metadata-only patches, so neither CRD generation loses spec fields.
 
+The driver reports Bucket and BucketAccess readiness both as the legacy
+`status.readyToUse`/`status.error` fields and as the `Provisioned` status
+condition (`True` with reason `Succeeded` once provisioned, `Unknown` with
+reason `RetryableDriverError` while a failure is being retried, and `False`
+with reason `NonRetryableDriverError` or `ResourcesInvalid` when the request
+cannot succeed). COSI CRDs before 2026-11-30 have no `conditions`, and CRDs
+from upstream #475 (2026-12-21) no longer have `readyToUse` or `error`; each
+CRD keeps the fields it defines, so older and newer COSI controllers both see
+readiness. `BucketClaim` status stays owned by the COSI controller: the driver
+only mirrors legacy `readyToUse` there and never writes claim conditions.
+
 Only S3 and Key authentication are supported. `BucketAccess` requests using
 `ServiceAccount` authentication are rejected by the driver with
 `ServiceAccount auth not supported by Garage`; Garage has no IAM authentication
