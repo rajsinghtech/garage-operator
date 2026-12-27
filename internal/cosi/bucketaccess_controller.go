@@ -28,7 +28,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -209,11 +208,18 @@ func (r *BucketAccessReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		}
 	}
 
-	access.Status.ReadyToUse = ptr.To(true)
-	access.Status.AccountID = result.AccountID
-	access.Status.AccessedBuckets = accessedBuckets
-	access.Status.Error = nil
-	if err := r.Status().Update(ctx, access); err != nil {
+	accessed, err := cosiUnstructuredValue(accessedBuckets)
+	if err != nil {
+		return reconcile.Result{}, fmt.Errorf("encode accessedBuckets: %w", err)
+	}
+	// Unstructured status write keeps status.conditions, which the pinned COSI
+	// client cannot represent and a typed Status().Update would erase.
+	if err := updateCOSIStatus(ctx, r.Client, access, "BucketAccess", func(status map[string]any) {
+		setLegacyCOSIReadiness(status, true, "")
+		status["accountID"] = result.AccountID
+		status["accessedBuckets"] = accessed
+		setCOSIProvisionedCondition(status, cosiProvisionedSucceeded(cosiBucketAccessProvisionedMsg))
+	}); err != nil {
 		return reconcile.Result{}, err
 	}
 	logger.Info("BucketAccess ready", "accountId", result.AccountID)
@@ -418,12 +424,12 @@ func (r *BucketAccessReconciler) deferAccessRevocation(ctx context.Context, acce
 			"The operator never empties bucket contents automatically.",
 		bucketName,
 	)
-	apply := func() {
-		access.Status.ReadyToUse = ptr.To(false)
-		access.Status.Error = cosiv1alpha2.NewTimestampedError(time.Now(), message)
-	}
-	apply()
-	if err := garagecontroller.UpdateStatusWithRetry(ctx, r.Client, access, apply); err != nil {
+	if err := updateCOSIStatus(ctx, r.Client, access, "BucketAccess", func(status map[string]any) {
+		setLegacyCOSIReadiness(status, false, message)
+		// Blocked deletion is retryable, and an access that was granted keeps
+		// Provisioned=True (upstream monotonicity).
+		setCOSIProvisionedCondition(status, cosiProvisionedFailed(message, false))
+	}); err != nil {
 		return reconcile.Result{}, fmt.Errorf("record blocked BucketAccess status: %w", err)
 	}
 	return reconcile.Result{RequeueAfter: garagecontroller.FinalizationRetryDelay(retryCount)}, nil
@@ -589,9 +595,11 @@ func mapAccessModesFromAPI(m cosiv1alpha2.BucketAccessModes) AccessMode {
 }
 
 func (r *BucketAccessReconciler) fail(ctx context.Context, access *cosiv1alpha2.BucketAccess, in error) (reconcile.Result, error) {
-	access.Status.ReadyToUse = ptr.To(false)
-	access.Status.Error = cosiv1alpha2.NewTimestampedError(time.Now(), in.Error())
-	if statusErr := r.Status().Update(ctx, access); statusErr != nil {
+	statusErr := updateCOSIStatus(ctx, r.Client, access, "BucketAccess", func(status map[string]any) {
+		setLegacyCOSIReadiness(status, false, in.Error())
+		setCOSIProvisionedCondition(status, accessProvisionFailure(in))
+	})
+	if statusErr != nil {
 		// Keep the original reconcile failure as the primary diagnostic while
 		// surfacing the status persistence failure as well. Returning a non-nil
 		// error causes controller-runtime to retry this reconcile.

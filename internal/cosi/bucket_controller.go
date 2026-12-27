@@ -23,12 +23,11 @@ import (
 	"slices"
 	"time"
 
-	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -190,23 +189,26 @@ func (r *BucketReconciler) Reconcile(ctx context.Context, req ctrl.Request) (rec
 		return r.fail(ctx, bucket, err)
 	}
 
-	desiredStatus := cosiv1alpha2.BucketStatus{
-		ReadyToUse: ptr.To(true),
-		BucketID:   result.BucketID,
-		Protocols:  []cosiv1alpha2.ObjectProtocol{cosiv1alpha2.ObjectProtocolS3},
-		BucketInfo: map[string]string{
-			string(cosiv1alpha2.BucketInfoVar_S3_BucketId):        result.GlobalAlias,
-			string(cosiv1alpha2.BucketInfoVar_S3_Endpoint):        result.Endpoint,
-			string(cosiv1alpha2.BucketInfoVar_S3_Region):          result.Region,
-			string(cosiv1alpha2.BucketInfoVar_S3_AddressingStyle): "path",
-		},
+	bucketInfo := map[string]any{
+		string(cosiv1alpha2.BucketInfoVar_S3_BucketId):        result.GlobalAlias,
+		string(cosiv1alpha2.BucketInfoVar_S3_Endpoint):        result.Endpoint,
+		string(cosiv1alpha2.BucketInfoVar_S3_Region):          result.Region,
+		string(cosiv1alpha2.BucketInfoVar_S3_AddressingStyle): "path",
 	}
-	if !equality.Semantic.DeepEqual(bucket.Status, desiredStatus) {
-		bucket.Status = desiredStatus
-		if err := r.Status().Update(ctx, bucket); err != nil {
-			return reconcile.Result{}, err
-		}
+	// Written as unstructured status so status.conditions survives: the pinned
+	// COSI client has no Conditions field, and replacing the typed status would
+	// erase conditions owned by the COSI controller.
+	if err := updateCOSIStatus(ctx, r.Client, bucket, "Bucket", func(status map[string]any) {
+		setLegacyCOSIReadiness(status, true, "")
+		status["bucketID"] = result.BucketID
+		status["protocols"] = []any{string(cosiv1alpha2.ObjectProtocolS3)}
+		status["bucketInfo"] = bucketInfo
+		setCOSIProvisionedCondition(status, cosiProvisionedSucceeded(cosiBucketProvisionedMessage))
+	}); err != nil {
+		return reconcile.Result{}, err
 	}
+	bucket.Status.BucketID = result.BucketID
+	bucket.Status.Protocols = []cosiv1alpha2.ObjectProtocol{cosiv1alpha2.ObjectProtocolS3}
 	claimReady, err := r.syncBoundBucketClaimReady(ctx, bucket)
 	if err != nil {
 		return reconcile.Result{}, err
@@ -263,17 +265,40 @@ func (r *BucketReconciler) syncBoundBucketClaimReady(
 			return fmt.Errorf("bucket claim %s UID %s is bound to %q, not Bucket %q",
 				key, claim.UID, claim.Status.BoundBucketName, bucket.Name)
 		}
-		if ptr.Deref(claim.Status.ReadyToUse, false) &&
-			slices.Equal(claim.Status.Protocols, bucket.Status.Protocols) &&
-			claim.Status.Error == nil {
+		protocols := make([]any, 0, len(bucket.Status.Protocols))
+		wantProtocols := make([]string, 0, len(bucket.Status.Protocols))
+		for _, p := range bucket.Status.Protocols {
+			protocols = append(protocols, string(p))
+			wantProtocols = append(wantProtocols, string(p))
+		}
+		// Read the claim unstructured: the pinned client drops
+		// status.conditions, and a typed status update would erase the
+		// Provisioned condition the COSI controller owns.
+		raw := unstructuredCOSIObject("BucketClaim")
+		if err := r.safetyReader().Get(ctx, key, raw); err != nil {
+			return err
+		}
+		status, _, err := unstructured.NestedMap(raw.Object, "status")
+		if err != nil {
+			return err
+		}
+		legacyReady, _, _ := unstructured.NestedBool(status, "readyToUse")
+		_, hasError, _ := unstructured.NestedFieldNoCopy(status, "error")
+		currentProtocols, _, _ := unstructured.NestedStringSlice(status, "protocols")
+		protocolsMatch := slices.Equal(currentProtocols, wantProtocols)
+		// Older controllers publish claim readiness as readyToUse. Since
+		// upstream #473 the controller owns BucketClaim status and reports
+		// Provisioned itself, and since #475 readyToUse no longer exists.
+		if protocolsMatch && ((legacyReady && !hasError) || cosiProvisionedStatus(status) == cosiConditionStatusTrue) {
 			ready = true
 			return nil
 		}
-
-		claim.Status.ReadyToUse = ptr.To(true)
-		claim.Status.Protocols = append([]cosiv1alpha2.ObjectProtocol(nil), bucket.Status.Protocols...)
-		claim.Status.Error = nil
-		if err := r.Status().Update(ctx, claim); err != nil {
+		if err := updateCOSIStatus(ctx, r.Client, claim, "BucketClaim", func(status map[string]any) {
+			// Only mirror legacy readiness. Do not write the claim's
+			// Provisioned condition: the COSI controller is its sole manager.
+			setLegacyCOSIReadiness(status, true, "")
+			status["protocols"] = protocols
+		}); err != nil {
 			return err
 		}
 		ready = true
@@ -323,9 +348,11 @@ func (r *BucketReconciler) removeCleanupFinalizers(bucket *cosiv1alpha2.Bucket) 
 }
 
 func (r *BucketReconciler) fail(ctx context.Context, bucket *cosiv1alpha2.Bucket, in error) (reconcile.Result, error) {
-	bucket.Status.ReadyToUse = ptr.To(false)
-	bucket.Status.Error = cosiv1alpha2.NewTimestampedError(time.Now(), in.Error())
-	if statusErr := r.Status().Update(ctx, bucket); statusErr != nil {
+	statusErr := updateCOSIStatus(ctx, r.Client, bucket, "Bucket", func(status map[string]any) {
+		setLegacyCOSIReadiness(status, false, in.Error())
+		setCOSIProvisionedCondition(status, bucketProvisionFailure(bucket, in))
+	})
+	if statusErr != nil {
 		// Keep the original reconcile failure as the primary diagnostic while
 		// surfacing the status persistence failure as well. Returning a non-nil
 		// error causes controller-runtime to retry this reconcile.
@@ -347,12 +374,12 @@ func (r *BucketReconciler) handleBucketNotEmpty(ctx context.Context, bucket *cos
 			"The operator never empties buckets automatically; choose deletionPolicy: Retain before deletion when the data must be preserved.",
 		bucket.Name,
 	)
-	apply := func() {
-		bucket.Status.ReadyToUse = ptr.To(false)
-		bucket.Status.Error = cosiv1alpha2.NewTimestampedError(time.Now(), message)
-	}
-	apply()
-	if err := garagecontroller.UpdateStatusWithRetry(ctx, r.Client, bucket, apply); err != nil {
+	if err := updateCOSIStatus(ctx, r.Client, bucket, "Bucket", func(status map[string]any) {
+		setLegacyCOSIReadiness(status, false, message)
+		// Deletion is blocked, not failed for good, and a Bucket that was
+		// provisioned keeps Provisioned=True (upstream monotonicity).
+		setCOSIProvisionedCondition(status, cosiProvisionedFailed(message, false))
+	}); err != nil {
 		return reconcile.Result{}, fmt.Errorf("record non-empty bucket status: %w", err)
 	}
 	return reconcile.Result{RequeueAfter: garagecontroller.FinalizationRetryDelay(retryCount)}, nil
