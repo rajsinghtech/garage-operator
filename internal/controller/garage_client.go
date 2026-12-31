@@ -298,6 +298,11 @@ func resolveConnectToClientWithVisited(
 		if ct.AdminTokenSecretRef == nil {
 			return nil, fmt.Errorf("connectTo.adminApiEndpoint requires connectTo.adminTokenSecretRef")
 		}
+		// Re-validate stored endpoints: admission may have been bypassed, and the
+		// referenced Secret's token must only be sent to a well-formed endpoint.
+		if err := garageconfig.ValidateAdminAPIEndpoint(ct.AdminAPIEndpoint, "spec.connectTo.adminApiEndpoint"); err != nil {
+			return nil, err
+		}
 		secret := &corev1.Secret{}
 		if err := c.Get(ctx, types.NamespacedName{Name: ct.AdminTokenSecretRef.Name, Namespace: cluster.Namespace}, secret); err != nil {
 			return nil, fmt.Errorf("failed to get connectTo admin token secret: %w", err)

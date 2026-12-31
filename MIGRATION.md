@@ -4,6 +4,7 @@ Notes for moving between operator releases and API versions. For the upgrade pro
 
 | If you... | Read |
 | --- | --- |
+| Federate with `spec.remoteClusters` | [Explicit admin token Secret for remote clusters](#federated-remoteclusters-need-an-explicit-admin-token-secret-after-v0100) |
 | Are upgrading from `v0.9.x` to `v0.10.0` | [Upgrading from v0.9.x to v0.10.0](#upgrading-from-v09x-to-v0100) |
 | Still use `GarageBucket` `v1alpha1` | [v1alpha1 deprecation](#garagebucket-v1alpha1-deprecation-not-served-since-v0100) (not served since v0.10.0) |
 | Let other namespaces reference your cluster | [bucketScope change in v0.9.1](#security-fix-garagereferencegrant-bucketscope-v091) |
@@ -12,6 +13,45 @@ Notes for moving between operator releases and API versions. For the upgrade pro
 | Run gateways, or two separate storage and gateway clusters | [Gateway tier](#gateway-tier-v05x-and-later), [v1beta2 GarageCluster](#v1beta2-garagecluster-unified-storage--gateway-tiers-issue-166) |
 | Have v1beta1 `GarageCluster` manifests | [GarageCluster v1beta1 is no longer served](#garagecluster-v1beta1-is-no-longer-served) (since v0.10.0) |
 | Are on `v1alpha1` resources from before v0.5 | [v1alpha1 → v1beta1](#v1alpha1--v1beta1) |
+
+## Federated `remoteClusters` need an explicit admin token Secret (after v0.10.0)
+
+Each `spec.remoteClusters[].connection` entry must now set `adminTokenSecretRef`.
+Earlier releases used the local cluster's admin token when the field was
+omitted. The operator no longer does that.
+
+Before upgrading, check every federated `GarageCluster`:
+
+```bash
+kubectl get garageclusters -A -o json | jq -r '
+  .items[] | .metadata.namespace as $ns | .metadata.name as $name |
+  .spec.remoteClusters[]? | select(.connection.adminTokenSecretRef == null) |
+  "\($ns)/\($name): remote \(.name)"'
+```
+
+For each listed remote, create a Secret in the `GarageCluster`'s namespace
+that holds that remote site's admin token, and reference it:
+
+```yaml
+spec:
+  remoteClusters:
+    - name: ottawa
+      zone: ottawa
+      connection:
+        adminApiEndpoint: "http://ottawa-garage.keiretsu.ts.net:3903"
+        adminTokenSecretRef:
+          name: ottawa-admin-token
+          key: admin-token
+```
+
+If every site shares one admin token, reference the Secret that holds it.
+
+Until the reference is added, the operator does not contact that remote.
+`RemoteClustersHealthy` becomes `False` with reason `AdminTokenMissing` and
+names the remote, and admission returns a warning. Existing objects that omit
+the field stay updatable, so unrelated changes are not blocked. Nodes already
+in the shared layout are not removed. `spec.connectTo.adminApiEndpoint` already
+required `connectTo.adminTokenSecretRef` and is unchanged.
 
 ## Upgrading from v0.9.x to v0.10.0
 
@@ -487,6 +527,9 @@ spec:
       zone: ottawa
       connection:
         adminApiEndpoint: "http://ottawa-garage.keiretsu.ts.net:3903"
+        adminTokenSecretRef:
+          name: ottawa-admin-token
+          key: admin-token
         gatewayRpcEndpointTemplate: "ottawa-garage-gw-{ordinal}.keiretsu.ts.net:3901"
 ```
 

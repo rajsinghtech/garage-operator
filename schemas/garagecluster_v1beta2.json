@@ -2462,7 +2462,7 @@
                     "type": "string"
                   },
                   "adminTokenSecretRef": {
-                    "description": "AdminTokenSecretRef references the admin token for the remote cluster's API.",
+                    "description": "AdminTokenSecretRef references the admin token for the remote cluster's API.\nIt is required for the operator to contact this remote: the Secret is read\nfrom the GarageCluster's own namespace. The local cluster's admin token is\nnever used implicitly; shared-token federations must reference the shared\nSecret explicitly.",
                     "properties": {
                       "key": {
                         "description": "The key of the secret to select from.  Must be a valid secret key.",

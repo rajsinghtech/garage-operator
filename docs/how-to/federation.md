@@ -23,6 +23,8 @@ The Admin API endpoint is for control-plane calls. It does not replace per-node 
 
 Create the same RPC Secret value at every site. Admin tokens can be site-specific when each site has its own Admin endpoint.
 
+Every `remoteClusters[].connection` entry must set `adminTokenSecretRef`. The Secret is read from the `GarageCluster`'s own namespace, so create the remote site's admin token Secret (or a copy of it) in that namespace. The operator does not fall back to the local cluster's admin token; if every site uses the same admin token, reference that shared Secret explicitly.
+
 ```bash
 RPC_SECRET="$(openssl rand -hex 32)"
 kubectl create secret generic garage-rpc-secret -n storage \

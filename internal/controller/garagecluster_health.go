@@ -254,6 +254,24 @@ func setClusterHealthConditions(
 	} else {
 		meta.RemoveStatusCondition(&cluster.Status.Conditions, garagev1beta1.ConditionRemoteClustersHealthy)
 	}
+	// A remote without its own connection.adminTokenSecretRef is never
+	// contacted: the local admin token is not substituted. Report that right
+	// away instead of waiting for the staleness threshold, so an upgraded
+	// cluster that relied on the old implicit fallback says what to fix.
+	if missing := remoteClustersMissingAdminTokenRef(cluster); len(missing) > 0 {
+		msg := summarizeConditionItems(
+			"federated remote clusters missing connection.adminTokenSecretRef: ", missing,
+			"; each remote needs an explicit admin token Secret in this namespace (reference the shared Secret if every site uses the same admin token)",
+		)
+		meta.SetStatusCondition(&cluster.Status.Conditions, metav1.Condition{
+			Type:               garagev1beta1.ConditionRemoteClustersHealthy,
+			Status:             metav1.ConditionFalse,
+			Reason:             garagev1beta1.ReasonAdminTokenMissing,
+			Message:            msg,
+			ObservedGeneration: gen,
+		})
+		diagnoses = append(diagnoses, msg)
+	}
 
 	// --- FederationConfigured: rpc_public_addr present when federated ------
 	if len(cluster.Spec.RemoteClusters) > 0 {
@@ -384,4 +402,25 @@ func clusterHealthNotReadyMessage(h *garagev1beta2.ClusterHealth) string {
 	}
 	return fmt.Sprintf("cluster layout not converged: %d/%d storage nodes ok, %d/%d partitions fully ok",
 		h.StorageNodesOK, h.StorageNodes, h.PartitionsAllOK, h.Partitions)
+}
+
+// remoteClustersMissingAdminTokenRef names the spec.remoteClusters entries that
+// the operator cannot contact because connection.adminTokenSecretRef is unset
+// or has an empty name. The self entry (zone equal to the local zone, as in
+// templated deployments) and entries without an Admin API endpoint are never
+// contacted and are not reported.
+func remoteClustersMissingAdminTokenRef(cluster *garagev1beta2.GarageCluster) []string {
+	localZone := localGatewayZone(cluster)
+	var missing []string
+	for i := range cluster.Spec.RemoteClusters {
+		remote := &cluster.Spec.RemoteClusters[i]
+		if remote.Zone == localZone || remote.Connection.AdminAPIEndpoint == "" {
+			continue
+		}
+		ref := remote.Connection.AdminTokenSecretRef
+		if ref == nil || strings.TrimSpace(ref.Name) == "" {
+			missing = append(missing, remote.Name)
+		}
+	}
+	return missing
 }

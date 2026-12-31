@@ -175,7 +175,8 @@ type GarageClusterValidator struct{}
 // ValidateCreate implements admission.Validator so a webhook will be registered for the type.
 func (v *GarageClusterValidator) ValidateCreate(ctx context.Context, obj *GarageCluster) (admission.Warnings, error) {
 	garageclusterlog.Info("validate create", "name", obj.Name)
-	return obj.validateGarageCluster()
+	warnings, err := obj.validateGarageCluster()
+	return append(warnings, obj.remoteClusterAdminTokenWarnings()...), err
 }
 
 // ValidateUpdate implements admission.Validator so a webhook will be registered for the type.
@@ -250,6 +251,7 @@ func (v *GarageClusterValidator) ValidateUpdate(ctx context.Context, oldObj, new
 	warnings = append(warnings, legacyShapeWarnings...)
 	warnings = append(warnings, legacyConversionWarnings...)
 	warnings = append(warnings, podLabelWarnings...)
+	warnings = append(warnings, newObj.remoteClusterAdminTokenWarnings()...)
 	if err != nil {
 		return warnings, err
 	}
@@ -814,4 +816,31 @@ func (r *GarageCluster) validateGarageClusterWithOptions(allowLegacyConversionBu
 	}
 
 	return warnings, nil
+}
+
+// remoteClusterAdminTokenWarnings warns, without rejecting, when a
+// spec.remoteClusters entry has no connection.adminTokenSecretRef. The operator
+// does not contact such a remote, because the local cluster's admin token is
+// never sent to a remote adminApiEndpoint implicitly. This is a warning rather
+// than an error so existing objects that omit the reference stay updatable.
+func (r *GarageCluster) remoteClusterAdminTokenWarnings() admission.Warnings {
+	var warnings admission.Warnings
+	localZone := r.Spec.Zone
+	if localZone == "" {
+		localZone = "default"
+	}
+	for i := range r.Spec.RemoteClusters {
+		remote := &r.Spec.RemoteClusters[i]
+		if remote.Zone == localZone || remote.Connection.AdminAPIEndpoint == "" {
+			continue
+		}
+		ref := remote.Connection.AdminTokenSecretRef
+		if ref == nil || strings.TrimSpace(ref.Name) == "" {
+			warnings = append(warnings, fmt.Sprintf(
+				"spec.remoteClusters[%d].connection.adminTokenSecretRef is not set; the operator will not contact this remote until it references an admin token Secret in this namespace",
+				i,
+			))
+		}
+	}
+	return warnings
 }

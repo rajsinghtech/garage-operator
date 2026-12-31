@@ -29,6 +29,7 @@ import (
 
 	garagev1beta2 "github.com/rajsinghtech/garage-operator/api/v1beta2"
 	"github.com/rajsinghtech/garage-operator/internal/garage"
+	"github.com/rajsinghtech/garage-operator/internal/garageconfig"
 )
 
 // federatedRemoteLayoutReadTimeout bounds each remote Admin API layout read so
@@ -36,37 +37,61 @@ import (
 const federatedRemoteLayoutReadTimeout = 10 * time.Second
 
 // remoteClusterAdminToken resolves the Admin API token for one
-// spec.remoteClusters entry: the entry's own Secret when configured, otherwise
-// the local static token (shared-secret federations).
+// spec.remoteClusters entry.
+//
+// The token always comes from the entry's own
+// connection.adminTokenSecretRef, read in the GarageCluster's namespace
+// (SecretKeySelector cannot name another namespace). The local cluster's static
+// admin token is never substituted: connection.adminApiEndpoint is chosen by the
+// GarageCluster author, so an implicit fallback would let that author make the
+// operator send the local admin credential to an arbitrary URL. Shared-token
+// federations reference the shared Secret explicitly.
+//
+// The endpoint is re-validated here because admission webhooks can be disabled
+// or bypassed for objects already stored; a credential is never resolved for an
+// endpoint that is not an absolute http(s) URL without user information.
 func remoteClusterAdminToken(
 	ctx context.Context,
 	c client.Client,
 	cluster *garagev1beta2.GarageCluster,
 	remote garagev1beta2.RemoteClusterConfig,
 ) (string, error) {
-	if remote.Connection.AdminTokenSecretRef != nil {
-		secret := &corev1.Secret{}
-		if err := c.Get(ctx, types.NamespacedName{
-			Name:      remote.Connection.AdminTokenSecretRef.Name,
-			Namespace: cluster.Namespace,
-		}, secret); err != nil {
-			return "", err
-		}
-
-		key := DefaultAdminTokenKey
-		if remote.Connection.AdminTokenSecretRef.Key != "" {
-			key = remote.Connection.AdminTokenSecretRef.Key
-		}
-
-		if secret.Data != nil {
-			if tokenData, ok := secret.Data[key]; ok {
-				return string(tokenData), nil
-			}
-		}
-		return "", fmt.Errorf("admin token key %s not found in secret", key)
+	if err := garageconfig.ValidateAdminAPIEndpoint(
+		remote.Connection.AdminAPIEndpoint,
+		fmt.Sprintf("remote cluster %q connection.adminApiEndpoint", remote.Name),
+	); err != nil {
+		return "", err
 	}
 
-	return GetStaticAdminToken(ctx, c, cluster)
+	ref := remote.Connection.AdminTokenSecretRef
+	if ref == nil || strings.TrimSpace(ref.Name) == "" {
+		return "", fmt.Errorf(
+			"remote cluster %q: connection.adminTokenSecretRef is required; "+
+				"the local cluster's admin token is never sent to a remote adminApiEndpoint "+
+				"(shared-token federations must reference the shared Secret explicitly)",
+			remote.Name,
+		)
+	}
+
+	secret := &corev1.Secret{}
+	if err := c.Get(ctx, types.NamespacedName{
+		Name:      ref.Name,
+		Namespace: cluster.Namespace,
+	}, secret); err != nil {
+		return "", err
+	}
+
+	key := DefaultAdminTokenKey
+	if ref.Key != "" {
+		key = ref.Key
+	}
+
+	if secret.Data != nil {
+		if tokenData, ok := secret.Data[key]; ok {
+			return string(tokenData), nil
+		}
+	}
+	return "", fmt.Errorf("admin token key %s not found in secret", key)
 }
 
 // federatedRemoteLayout is the layout one configured remote site served.

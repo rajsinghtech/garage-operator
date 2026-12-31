@@ -30,6 +30,7 @@ import (
 	garagev1beta1 "github.com/rajsinghtech/garage-operator/api/v1beta1"
 	garagev1beta2 "github.com/rajsinghtech/garage-operator/api/v1beta2"
 	"github.com/rajsinghtech/garage-operator/internal/garage"
+	"github.com/rajsinghtech/garage-operator/internal/garageconfig"
 )
 
 // attemptOrphanedFinalize tries a best-effort layout removal when the parent
@@ -69,6 +70,15 @@ func (r *GarageNodeReconciler) attemptOrphanedFinalize(ctx context.Context, node
 	tokenData, ok := secret.Data[tokenKey]
 	if !ok || len(tokenData) == 0 {
 		return fmt.Errorf("admin token secret %s missing key %q", secret.Name, tokenKey)
+	}
+
+	// The captured endpoint came from spec.connectTo.adminApiEndpoint. Apply the
+	// same endpoint check as the other connectTo client paths before sending the
+	// token; cleanup is best-effort, so skip rather than fail teardown.
+	if err := garageconfig.ValidateAdminAPIEndpoint(node.Status.ClusterAdminEndpoint, "status.clusterAdminEndpoint"); err != nil {
+		logf.FromContext(ctx).V(1).Info("Skipping orphaned GarageNode layout cleanup: captured admin endpoint is not valid",
+			"node", node.Name, "error", err.Error())
+		return nil
 	}
 
 	cctx, cancel := context.WithTimeout(ctx, finalizeOrphanedTimeout)
