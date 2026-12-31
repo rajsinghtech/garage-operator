@@ -34,6 +34,7 @@ import (
 	garagev1beta1 "github.com/rajsinghtech/garage-operator/api/v1beta1"
 	garagev1beta2 "github.com/rajsinghtech/garage-operator/api/v1beta2"
 	"github.com/rajsinghtech/garage-operator/internal/garage"
+	"github.com/rajsinghtech/garage-operator/internal/garageconfig"
 )
 
 // getExternalStorageClient returns an Admin API client for an external storage cluster
@@ -45,6 +46,13 @@ func (r *GarageClusterReconciler) getExternalStorageClient(ctx context.Context, 
 
 	if cluster.Spec.ConnectTo.AdminTokenSecretRef == nil {
 		return nil, fmt.Errorf("adminTokenSecretRef is required when using adminApiEndpoint")
+	}
+	// Re-validate stored endpoints: admission may have been bypassed, and the
+	// referenced Secret's token must only be sent to a well-formed endpoint.
+	if err := garageconfig.ValidateAdminAPIEndpoint(
+		cluster.Spec.ConnectTo.AdminAPIEndpoint, "spec.connectTo.adminApiEndpoint",
+	); err != nil {
+		return nil, err
 	}
 
 	secret := &corev1.Secret{}

@@ -2694,8 +2694,12 @@ spec:
                           minLength: 1
                           type: string
                         adminTokenSecretRef:
-                          description: AdminTokenSecretRef references the admin token
-                            for the remote cluster's API.
+                          description: |-
+                            AdminTokenSecretRef references the admin token for the remote cluster's API.
+                            It is required for the operator to contact this remote: the Secret is read
+                            from the GarageCluster's own namespace. The local cluster's admin token is
+                            never used implicitly; shared-token federations must reference the shared
+                            Secret explicitly.
                           properties:
                             key:
                               description: The key of the secret to select from.  Must

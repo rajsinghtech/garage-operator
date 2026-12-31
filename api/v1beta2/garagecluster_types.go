@@ -1739,6 +1739,10 @@ type RemoteClusterConnection struct {
 	AdminAPIEndpoint string `json:"adminApiEndpoint"`
 
 	// AdminTokenSecretRef references the admin token for the remote cluster's API.
+	// It is required for the operator to contact this remote: the Secret is read
+	// from the GarageCluster's own namespace. The local cluster's admin token is
+	// never used implicitly; shared-token federations must reference the shared
+	// Secret explicitly.
 	// +optional
 	AdminTokenSecretRef *corev1.SecretKeySelector `json:"adminTokenSecretRef,omitempty"`
 

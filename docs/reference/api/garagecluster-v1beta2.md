@@ -357,7 +357,7 @@ GarageClusterSpec defines the desired state of a GarageCluster. A cluster has tw
 | `remoteClusters` | array of object |  | RemoteClusters lists Garage clusters in other Kubernetes clusters to federate with. Applies to the storage tier. Gateways inherit reachability via the local storage peer. |
 | `remoteClusters[].connection` | object | required | Connection defines how to connect to this remote cluster. |
 | `remoteClusters[].connection.adminApiEndpoint` | string | required; min length: 1 | AdminAPIEndpoint is the admin API endpoint of the remote cluster. |
-| `remoteClusters[].connection.adminTokenSecretRef` | object |  | AdminTokenSecretRef references the admin token for the remote cluster's API. |
+| `remoteClusters[].connection.adminTokenSecretRef` | object |  | AdminTokenSecretRef references the admin token for the remote cluster's API. It is required for the operator to contact this remote: the Secret is read from the GarageCluster's own namespace. The local cluster's admin token is never used implicitly; shared-token federations must reference the shared Secret explicitly. |
 | `remoteClusters[].connection.adminTokenSecretRef.key` | string | required | The key of the secret to select from. Must be a valid secret key. |
 | `remoteClusters[].connection.adminTokenSecretRef.name` | string | default: "" | Name of the referent. This field is effectively required, but due to backwards compatibility is allowed to be empty. Instances of this type with an empty value here are almost certainly wrong. More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names |
 | `remoteClusters[].connection.adminTokenSecretRef.optional` | boolean |  | Specify whether the Secret or its key must be defined |
