@@ -125,8 +125,8 @@ github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 h1:C3w9PqII01/Oq
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822/go.mod h1:+n7T8mK8HuQTcFwEeznm/DIxMOiR9yIdICNftLE1DvQ=
 github.com/onsi/ginkgo/v2 v2.41.1 h1:CQ8o/1LVTyrN8IR4ZZs3+vuRZjRIwUoDClSzIsiTyPM=
 github.com/onsi/ginkgo/v2 v2.41.1/go.mod h1:BZCWBtZw35HjZ8vMFBJt39PgJuI5x/iPswEOAml7B8c=
-github.com/onsi/gomega v1.47.7 h1:HjApQ2wH9E41av2yTb0EHern7pXjRtAWPCmp7Psrn7E=
-github.com/onsi/gomega v1.47.7/go.mod h1:4Obpi9NPz1QxHveHaY8+wUxW+5An5lgbxY7TVkGbiMY=
+github.com/onsi/gomega v1.47.8 h1:qBQ5yq69k/DOfJH3xIy+QNU3jjsEPXXr0T8gfxPaZ4s=
+github.com/onsi/gomega v1.47.8/go.mod h1:4Obpi9NPz1QxHveHaY8+wUxW+5An5lgbxY7TVkGbiMY=
 github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=
 github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
